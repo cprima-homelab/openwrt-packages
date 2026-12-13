@@ -23,7 +23,6 @@ CADDY_RELEASE_BASE:=https://github.com/cprima-homelab/openwrt-packages/releases/
 # Source: github.com/caddyserver/caddy/releases/download/v$(PKG_VERSION)/caddy_$(PKG_VERSION)_checksums.txt
 # Computed as SHA256 (OpenWrt PKG_HASH format) by streaming each tarball through sha256sum.
 CADDY_HASH_amd64:=5c218bc34c9197369263da7e9317a83acdbd80ef45d94dca5eff76e727c67cdd
-CADDY_HASH_arm64:=501e955fa634c5aab63247458c3ac655cfdd6cbf1e0436528f41248451c190ac
 CADDY_HASH_armv5:=cce87ffc68f9e54b3797382955dff7a460135d0676aeb9d78965393a8a7dec4b
 CADDY_HASH_armv6:=bc86e655b2661c6a90b7f5026d15743b9a1171070ac46e8202d7fa0c63056f01
 CADDY_HASH_armv7:=e6c84396091451a23283f66c8ef3cbe296b5be3c34f9feecdb387000811996d6
@@ -31,6 +30,9 @@ CADDY_HASH_riscv64:=f2a28e3afd73d2611ae2a4e42a0cbafd9891f2922bc406fcdb4901c91ea8
 
 # Gap-fill hashes (caddy_$(PKG_VERSION)_linux_<arch>.tar.gz)
 # Source: dist/caddy/$(PKG_VERSION)/SHA256SUMS  (produced by: just build-caddy-app)
+# arm64 is built by Stage 1 too (upstream has no INWX plugin). The value below is
+# a placeholder that makes the build fail until the real hash is filled in.
+CADDY_HASH_arm64:=FILL_FROM_STAGE1_SHA256SUMS
 CADDY_HASH_386:=f23a84fd4a3552c955ca3ca64a7c548ad8cbcbb4f232043b89fe124a14213ce2
 CADDY_HASH_mips:=cc973b8dc3c189d34bb2fcf505a3210ad98d984f61d106ca2daa8243237a3aab
 CADDY_HASH_mips_softfloat:=0b9e8c7c910afd3b2c366aab74a9ccb76a8000ad6a36e5968e8f97374f2f44b2
@@ -51,9 +53,9 @@ else ifneq (,$(findstring i386_,$(ARCH)))
   PKG_HASH:=$(CADDY_HASH_386)
   CADDY_SOURCE_URL:=$(CADDY_RELEASE_BASE)
 else ifneq (,$(findstring aarch64,$(ARCH)))
-  CADDY_GOARCH:=linux_arm64            # [upstream]
+  CADDY_GOARCH:=linux_arm64            # [gap-fill] for the INWX plugin
   PKG_HASH:=$(CADDY_HASH_arm64)
-  CADDY_SOURCE_URL:=$(CADDY_UPSTREAM_BASE)
+  CADDY_SOURCE_URL:=$(CADDY_RELEASE_BASE)
 else ifeq ($(ARCH),arm_arm926ej-s)
   CADDY_GOARCH:=linux_armv5            # [upstream] verify coverage
   PKG_HASH:=$(CADDY_HASH_armv5)
@@ -112,8 +114,8 @@ endef
 define Package/caddy/description
   Caddy web server with automatic HTTPS. Includes DNS challenge providers for
   Cloudflare and INWX. Upstream architectures use official Caddy releases;
-  gap-fill architectures (mips, mipsle, mips64, mips64le, loong64, 386) use
-  cprima-homelab/openwrt-packages Stage 1 builds.
+  gap-fill architectures (mips, mipsle, mips64, mips64le, loong64, 386) and
+  aarch64 use cprima-homelab/openwrt-packages Stage 1 builds.
 endef
 
 define Build/Prepare

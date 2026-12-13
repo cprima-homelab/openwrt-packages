@@ -3,6 +3,7 @@
 #
 # Upstream Caddy v2.10.2 covers: amd64, arm64, armv5, armv6, armv7, riscv64,
 # s390x, ppc64le. Do not rebuild those here — use the upstream binary directly.
+# Exception: arm64 is built here, because the upstream binary has no INWX plugin.
 #
 # Plugin versions are pinned per Caddy version. Constraints discovered from build:
 #   caddy-dynamicdns v0.0.0-20260711... requires caddy >= 2.10.0 → excluded from 2.9.x
@@ -36,12 +37,14 @@ caddy:
         - "github.com/mholt/caddy-l4@v0.0.0-20250822202841-d6199b698240"
         - "github.com/anujc4/caddy-geoblock@v0.1.1"
 
-# Gap-fill targets only. Upstream Caddy does not publish these.
+# Gap-fill targets: upstream Caddy does not publish these (arm64: see above).
 # powerpc_464fp and powerpc_8548 are 32-bit PPC — Go has no linux/ppc target,
 # so they are excluded entirely.
 # powerpc64_e5500 is big-endian PPC64 (linux/ppc64); upstream only provides
 # ppc64le. Include once verified buildable and installable on the target.
 targets:
+  - goos: linux
+    goarch: arm64           # aarch64_*
   - goos: linux
     goarch: "386"           # i386_pentium-mmx, i386_pentium4
   - goos: linux

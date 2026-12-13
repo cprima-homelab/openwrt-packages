@@ -6,7 +6,8 @@ official Caddy upstream releases.
 
 Upstream Caddy (github.com/caddyserver/caddy) covers amd64, arm64, armv5/v6/v7,
 riscv64, s390x, ppc64le. This builder produces the remainder: mips, mipsle,
-mips64, mips64le, loong64, 386.
+mips64, mips64le, loong64, 386. It also builds arm64, because the upstream
+binary has no INWX plugin.
 
 Output per (caddy_version, go_target):
   dist/<version>/caddy_<version>_<goos>_<arch>.tar.gz   ← artifact (matches upstream format)
