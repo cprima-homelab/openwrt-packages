@@ -6,8 +6,18 @@ STOP=10
 
 PROG=/usr/bin/caddy
 CONF=/etc/caddy/Caddyfile
+# Optional: a DNS provider password, read by the Caddyfile with {file.…}
+SECRET=/etc/caddy/inwx.password
 
 start_service() {
+	# Runs as root, before the jail: give Caddy its own folders and secret.
+	mkdir -p /etc/caddy/data /etc/caddy/config
+	chown -R caddy:caddy /etc/caddy/data /etc/caddy/config
+	[ -f "$SECRET" ] && {
+		chown root:caddy "$SECRET"
+		chmod 440 "$SECRET"
+	}
+
 	procd_open_instance
 	procd_set_param command "$PROG" run --config "$CONF"
 	# Certificates and state persist here, not in an undefined HOME.
@@ -15,6 +25,19 @@ start_service() {
 	procd_set_param respawn
 	procd_set_param stdout 1
 	procd_set_param stderr 1
+
+	# Own user, only the right to use ports below 1024, and a jail that
+	# shows nothing of the router but the listed files. No jail, no start.
+	procd_set_param user caddy
+	procd_set_param group caddy
+	procd_set_param capabilities /etc/capabilities/caddy.json
+	procd_set_param no_new_privs 1
+	procd_add_jail caddy log ronly requirejail
+	procd_add_jail_mount "$CONF" /etc/ssl/certs/ca-certificates.crt
+	procd_add_jail_mount /etc/resolv.conf /tmp/resolv.conf /etc/hosts
+	[ -f "$SECRET" ] && procd_add_jail_mount "$SECRET"
+	procd_add_jail_mount_rw /etc/caddy/data /etc/caddy/config
+
 	procd_close_instance
 }
 

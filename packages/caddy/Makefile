@@ -2,7 +2,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=caddy
 PKG_VERSION:=2.10.2
-PKG_RELEASE:=1
+PKG_RELEASE:=2
 
 # Both upstream Caddy and the gap-fill builder publish tarballs with the same
 # naming convention: caddy_<version>_linux_<arch>.tar.gz (flat, binary at root).
@@ -108,6 +108,8 @@ define Package/caddy
   CATEGORY:=Network
   TITLE:=Fast, multi-platform web server with automatic HTTPS
   URL:=https://caddyserver.com
+  DEPENDS:=+procd-ujail +ca-bundle
+  USERID:=caddy=851:caddy=851
 endef
 
 define Package/caddy/conffiles
@@ -137,6 +139,8 @@ define Package/caddy/install
 	$(INSTALL_BIN) ./files/caddy.init $(1)/etc/init.d/caddy
 	$(INSTALL_DIR) $(1)/etc/caddy
 	$(INSTALL_CONF) ./files/Caddyfile $(1)/etc/caddy/Caddyfile
+	$(INSTALL_DIR) $(1)/etc/capabilities
+	$(INSTALL_DATA) ./files/caddy.capabilities.json $(1)/etc/capabilities/caddy.json
 endef
 
 $(eval $(call BuildPackage,caddy))
