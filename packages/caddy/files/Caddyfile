@@ -1,0 +1,6 @@
+# /etc/caddy/Caddyfile
+# Minimal default; replace with device-specific configuration.
+# Port 2015, because the router's own web interface occupies 80 and 443.
+:2015 {
+	respond "Caddy is running" 200
+}
