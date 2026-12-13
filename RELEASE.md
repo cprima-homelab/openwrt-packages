@@ -13,17 +13,17 @@
 IPK (OpenWrt 24.10):
 
 ```
-untrusted comment: public key 4226e3691a70c759
-RWRCJuNpGnDHWU34dPLw+UX7ScYD+KA0sO3cZBCK+zyH9J9z4D0aPiS/
+untrusted comment: public key db083ad54948b129
+RWTbCDrVSUixKUERyKNMyXoA5OckbpOyG4ecMaDwEFz4qqGLdxBjVVhU
 ```
 
 Install on device:
 
 ```sh
 mkdir -p /etc/opkg/keys
-cat > /etc/opkg/keys/4226e3691a70c759 <<'EOF'
-untrusted comment: public key 4226e3691a70c759
-RWRCJuNpGnDHWU34dPLw+UX7ScYD+KA0sO3cZBCK+zyH9J9z4D0aPiS/
+cat > /etc/opkg/keys/db083ad54948b129 <<'EOF'
+untrusted comment: public key db083ad54948b129
+RWTbCDrVSUixKUERyKNMyXoA5OckbpOyG4ecMaDwEFz4qqGLdxBjVVhU
 EOF
 ```
 
