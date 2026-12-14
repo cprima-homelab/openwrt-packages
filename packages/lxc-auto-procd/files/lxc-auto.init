@@ -1,0 +1,159 @@
+#!/bin/sh /etc/rc.common
+
+. "${IPKG_INSTROOT}"/lib/functions.sh
+
+START=99
+STOP=00
+USE_PROCD=1
+
+SUPERVISE=/usr/libexec/lxc-auto-supervise
+
+log() {
+	logger -s -t lxc-auto -p "daemon.$1" "$2"
+}
+
+run_command() {
+	local command="$1"
+	$command
+}
+
+is_number() {
+	case "$1" in
+	"" | *[!0-9]*) return 1 ;;
+	esac
+}
+
+find_max_timeout() {
+	local timeout
+	config_get timeout "$1" timeout 300
+	is_number "$timeout" || return 0
+	[ "$max_timeout" -lt "$timeout" ] && max_timeout=$timeout
+}
+
+# Sets $timeout; 0 means: as long as the longest of the others.
+# Fails, leaving the default in $timeout, if the value is not a number.
+get_timeout() {
+	config_get timeout "$1" timeout 300
+	if ! is_number "$timeout"; then
+		log err "$2: option timeout '$timeout' is not a number of seconds"
+		timeout=300
+		return 1
+	fi
+	[ "$timeout" = "0" ] && timeout=$max_timeout
+	return 0
+}
+
+load() {
+	max_timeout=0
+	config_load lxc-auto
+	config_foreach find_max_timeout container
+}
+
+# The process id of the running supervisor of a container, if there is one.
+supervisor_pid() {
+	ubus call service list '{"name":"lxc-auto"}' 2>/dev/null |
+		jsonfilter -e "@['lxc-auto'].instances['$1'].pid" 2>/dev/null
+}
+
+is_running() {
+	local state
+	state=$(/usr/bin/lxc-info -n "$1" -s -H 2>/dev/null)
+	[ -n "$state" ] && [ "$state" != "STOPPED" ]
+}
+
+start_container() {
+	local cfg="$1" only="$2"
+	local name respawn timeout
+
+	config_get name "$cfg" name
+	[ -n "$only" ] && [ "$name" != "$only" ] && return 0
+	config_list_foreach "$cfg" command run_command
+	if [ -z "$name" ]; then
+		log err "a container section has no option name"
+		return 0
+	fi
+
+	config_get_bool respawn "$cfg" respawn 0
+	if [ "$respawn" = "0" ]; then
+		/usr/bin/lxc-start -n "$name" || log err "starting $name failed with status $?"
+		return 0
+	fi
+
+	get_timeout "$cfg" "$name" || {
+		log err "$name: not started"
+		return 0
+	}
+	procd_open_instance "$name"
+	procd_set_param command "$SUPERVISE" "$name" "$timeout"
+	procd_set_param respawn
+	procd_set_param term_timeout "$((timeout + 10))"
+	procd_set_param stderr 1
+	procd_close_instance
+}
+
+# Remembers the supervisors before procd drops them.
+note_supervisor() {
+	local cfg="$1" only="$2"
+	local name pid
+
+	config_get name "$cfg" name
+	[ -n "$name" ] || return 0
+	[ -n "$only" ] && [ "$name" != "$only" ] && return 0
+	pid=$(supervisor_pid "$name")
+	[ -n "$pid" ] && supervised="$supervised $name=$pid"
+}
+
+# A supervised container is stopped by its supervisor: wait for that. Any
+# other is stopped here.
+finish_container() {
+	local name="$1" timeout="$2" pid="$3"
+	local left out
+
+	if [ -n "$pid" ]; then
+		left=$((timeout + 15))
+		while [ "$left" -gt 0 ] && { kill -0 "$pid" 2>/dev/null || is_running "$name"; }; do
+			sleep 1
+			left=$((left - 1))
+		done
+		is_running "$name" || return 0
+		log err "$name is still running after its supervisor was asked to stop it"
+	fi
+	is_running "$name" || return 0
+	out=$(/usr/bin/lxc-stop -n "$name" -t "$timeout" 2>&1) || {
+		is_running "$name" && log err "stopping $name failed: $out"
+	}
+}
+
+stop_container() {
+	local cfg="$1" only="$2"
+	local name timeout pid entry
+
+	config_get name "$cfg" name
+	[ -n "$name" ] || return 0
+	[ -n "$only" ] && [ "$name" != "$only" ] && return 0
+	get_timeout "$cfg" "$name"
+	pid=
+	for entry in $supervised; do
+		[ "${entry%=*}" = "$name" ] && pid=${entry##*=}
+	done
+	finish_container "$name" "$timeout" "$pid" &
+}
+
+start_service() {
+	load
+	config_foreach start_container container "$1"
+}
+
+stop_service() {
+	stop_only="$1"
+	supervised=
+	load
+	config_foreach note_supervisor container "$stop_only"
+}
+
+# Runs after procd has dropped the instances, so nothing is started again.
+# Returns only when all containers concerned are down.
+service_stopped() {
+	config_foreach stop_container container "$stop_only"
+	wait
+}

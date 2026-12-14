@@ -1,0 +1,64 @@
+#!/bin/sh
+# lxc-auto-supervise <container> <stop timeout in seconds>
+#
+# The process procd watches for one container. It ends when the container ends,
+# with the exit status of lxc-start, so procd can start it again. When procd
+# wants it gone, it stops the container first; nothing else stops it then.
+
+name="$1"
+timeout="$2"
+stopping=
+
+log() {
+	logger -t lxc-auto -p "daemon.$1" "$2"
+}
+
+state() {
+	/usr/bin/lxc-info -n "$name" -s -H 2>/dev/null
+}
+
+stop_container() {
+	local out rc
+	out=$(/usr/bin/lxc-stop -n "$name" -t "$timeout" 2>&1)
+	rc=$?
+	if [ "$rc" != "0" ] && [ "$(state)" != "STOPPED" ]; then
+		log err "stopping $name failed with status $rc: $out"
+	fi
+}
+
+# The signal only sets a flag. The loop below acts on it, so a signal that
+# arrives while the container is still starting is not lost.
+trap 'stopping=1' TERM INT
+
+case "$(state)" in
+"")
+	log err "no container named $name (check option name)"
+	exit 1
+	;;
+STOPPED) ;;
+*)
+	# Started by other means: procd can only watch its own, so start it anew.
+	stop_container
+	;;
+esac
+[ -n "$stopping" ] && exit 0
+
+/usr/bin/lxc-start -F -n "$name" &
+pid=$!
+
+while kill -0 "$pid" 2>/dev/null; do
+	if [ -n "$stopping" ]; then
+		# A container that is still starting cannot be stopped yet.
+		case "$(state)" in
+		RUNNING | FROZEN) stop_container ;;
+		esac
+	fi
+	sleep 1 &
+	wait $!
+done
+
+wait "$pid"
+status=$?
+[ -n "$stopping" ] && exit 0
+[ "$status" = "0" ] || log err "$name: lxc-start ended with status $status"
+exit "$status"
