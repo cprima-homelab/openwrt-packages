@@ -1,0 +1,26 @@
+{
+  "caddy_version": "2.10.2",
+  "xcaddy_version": "v0.4.2",
+  "go_version": "go1.26.5",
+  "requested_plugins": [
+    "github.com/caddy-dns/cloudflare@v0.2.4",
+    "github.com/caddy-dns/inwx@v0.4.1",
+    "github.com/mholt/caddy-dynamicdns@v0.0.0-20260711161133-a5890c9df68c",
+    "github.com/mholt/caddy-l4@v0.0.0-20250822202841-d6199b698240",
+    "github.com/anujc4/caddy-geoblock@v0.1.1"
+  ],
+  "resolved_modules": {
+    "github.com/caddy-dns/cloudflare": "v0.2.4",
+    "github.com/caddy-dns/inwx": "v0.4.1",
+    "github.com/mholt/caddy-dynamicdns": "v0.0.0-20260711161133-a5890c9df68c",
+    "github.com/mholt/caddy-l4": "v0.0.0-20250822202841-d6199b698240",
+    "github.com/anujc4/caddy-geoblock": "v0.1.1"
+  },
+  "targets": [
+    {
+      "goos": "linux",
+      "goarch": "arm64"
+    }
+  ],
+  "built_at": "2026-12-13T22:04:03.992634Z"
+}
