@@ -1,0 +1,25 @@
+{
+	"luci-app-caddy": {
+		"description": "Show, reload and restart the Caddy web server",
+		"read": {
+			"ubus": {
+				"file": ["read", "exec"]
+			},
+			"file": {
+				"/etc/caddy/Caddyfile": ["read"],
+				"/usr/libexec/luci-app-caddy status": ["exec"],
+				"/usr/libexec/luci-app-caddy check": ["exec"],
+				"/usr/libexec/luci-app-caddy log": ["exec"]
+			}
+		},
+		"write": {
+			"ubus": {
+				"file": ["exec"]
+			},
+			"file": {
+				"/usr/libexec/luci-app-caddy reload": ["exec"],
+				"/usr/libexec/luci-app-caddy restart": ["exec"]
+			}
+		}
+	}
+}

@@ -1,0 +1,48 @@
+#!/bin/sh
+# The only commands the LuCI page may run. Each one is fixed: no argument
+# reaches a program. Permissions list them one by one (rpcd/acl.d).
+
+CONF=/etc/caddy/Caddyfile
+SECRET=/etc/caddy/inwx.password
+
+running_pid() {
+	for p in $(pidof caddy); do
+		[ "$(readlink /proc/$p/exe)" = /usr/bin/caddy ] && { echo "$p"; return; }
+	done
+}
+
+status() {
+	pid=$(running_pid)
+	up=0
+	mem=0
+	if [ -n "$pid" ]; then
+		up=$(awk -v now="$(cut -d' ' -f1 /proc/uptime)" '{ printf "%d", now - $22 / 100 }' /proc/$pid/stat)
+		mem=$(awk '/^VmRSS:/ { print $2 }' /proc/$pid/status)
+	fi
+	printf '{"pid":%d,"uptime":%d,"memory_kb":%d,"version":"%s"}\n' \
+		"${pid:-0}" "$up" "$mem" "$(/usr/bin/caddy version | cut -d' ' -f1)"
+}
+
+# Validate in the same sandbox, user and rights as the service (see init.d/caddy).
+check() {
+	secret=
+	[ -f "$SECRET" ] && secret="-r $SECRET"
+	XDG_DATA_HOME=/etc/caddy/data XDG_CONFIG_HOME=/etc/caddy/config \
+	ujail -n caddy-check -U caddy -G caddy -C /etc/capabilities/caddy.json -c -o -E \
+		-e XDG_DATA_HOME -e XDG_CONFIG_HOME \
+		-r "$CONF" -r /etc/ssl/certs/ca-certificates.crt \
+		-r /etc/resolv.conf -r /tmp/resolv.conf -r /etc/hosts $secret \
+		-w /etc/caddy/data -w /etc/caddy/config \
+		-- /usr/bin/caddy validate --config "$CONF" 2>&1
+}
+
+case "$1" in
+	status) status ;;
+	check) check ;;
+	log) logread -e 'caddy\[' | tail -n 50 ;;
+	# Not the init script's reload: it sends a signal Caddy does not act on.
+	# Caddy itself refuses a faulty file and keeps the old settings.
+	reload) /usr/bin/caddy reload --force --config "$CONF" 2>&1 ;;
+	restart) /etc/init.d/caddy restart 2>&1 ;;
+	*) echo "usage: $0 status|check|log|reload|restart" >&2; exit 2 ;;
+esac
