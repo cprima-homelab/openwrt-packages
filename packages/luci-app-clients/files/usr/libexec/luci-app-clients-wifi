@@ -1,0 +1,37 @@
+#!/usr/bin/env ucode
+// The only command the Clients page may run (see rpcd/acl.d). It takes no
+// argument. It prints which logical network each Wi-Fi access point interface
+// belongs to, as JSON: [{"ifname": "phy0-ap0", "ssid": "...", "network": ["iot"]}].
+//
+// Why a script: "network.wireless status" contains the Wi-Fi passwords, so the
+// page must not be allowed to call it. This script reads it and prints only the
+// three fields above.
+
+'use strict';
+
+import { connect } from 'ubus';
+
+// The permission names the file, not its arguments, so refuse any here.
+if (length(ARGV) > 0) {
+	warn('luci-app-clients-wifi: takes no arguments\n');
+	exit(2);
+}
+
+const bus = connect();
+const status = (bus ? bus.call('network.wireless', 'status') : null) ?? {};
+const out = [];
+
+for (let radio, state in status) {
+	for (let iface in state.interfaces ?? []) {
+		const c = iface.config ?? {};
+		if (!iface.ifname || (c.mode && c.mode != 'ap'))
+			continue;
+		push(out, {
+			ifname: iface.ifname,
+			ssid: c.ssid ?? '',
+			network: type(c.network) == 'array' ? c.network : (c.network ? [ c.network ] : [])
+		});
+	}
+}
+
+print(sprintf('%J', out), '\n');

@@ -192,22 +192,95 @@ var __clientsCore = (() => {
     }
     return [...tags].sort();
   }
+  function ownAddresses(network) {
+    const own = /* @__PURE__ */ new Set();
+    for (const s of network)
+      if (s[".type"] === "interface")
+        for (const a of asList(s.ipaddr))
+          own.add(a.split("/")[0]);
+    return own;
+  }
+  var VIA_ORDER = ["dhcp", "wifi", "neighbour"];
+  function wifiSegment(iface) {
+    if (iface.networks.length === 1)
+      return iface.networks[0];
+    return iface.networks.length === 0 ? "unknown" : "ambiguous";
+  }
   function buildRows(input) {
     const segs = segments(input.network);
-    return input.leases.map((lease) => {
-      const hit = matchSegment(lease.ipaddr, segs);
+    const found = /* @__PURE__ */ new Map();
+    const observe = (macRaw, segment) => {
+      const mac = normalizeMac(macRaw);
+      const key = `${mac}|${segment}`;
+      let o = found.get(key);
+      if (!o) {
+        o = { mac, segment, hostname: "", ip: "", ip6: [], via: /* @__PURE__ */ new Set(), ssid: "", signal: null, connected: null, expires: null };
+        found.set(key, o);
+      }
+      return o;
+    };
+    for (const lease of input.leases) {
+      const o = observe(lease.macaddr, matchSegment(lease.ipaddr, segs).name);
+      o.via.add("dhcp");
+      o.ip = o.ip || lease.ipaddr;
+      o.hostname = o.hostname || lease.hostname || "";
+      o.expires = typeof lease.expires === "number" ? lease.expires : 0;
+    }
+    for (const iface of input.wifi ?? []) {
+      const segment = wifiSegment(iface);
+      for (const station of input.assoc?.[iface.ifname] ?? []) {
+        const o = observe(station.mac, segment);
+        o.via.add("wifi");
+        o.ssid = iface.ssid;
+        o.signal = typeof station.signal === "number" ? station.signal : null;
+        o.connected = typeof station.connected_time === "number" ? station.connected_time : null;
+      }
+    }
+    const own = ownAddresses(input.network);
+    const hints = Object.entries(input.hints ?? {}).filter(([mac]) => MAC.test(mac)).filter(([, hint]) => !(hint.ipaddrs ?? []).some((ip) => own.has(ip)));
+    for (const [mac, hint] of hints)
+      for (const ip of hint.ipaddrs ?? []) {
+        const o = observe(mac, matchSegment(ip, segs).name);
+        o.via.add("neighbour");
+        o.ip = o.ip || ip;
+      }
+    for (const [mac, hint] of hints) {
+      const m = normalizeMac(mac);
+      let rows = [...found.values()].filter((o) => o.mac === m);
+      if (rows.length === 0 && (hint.ip6addrs ?? []).length > 0) {
+        const o = observe(mac, "unknown");
+        o.via.add("neighbour");
+        rows = [o];
+      }
+      for (const o of rows) {
+        o.ip6 = [.../* @__PURE__ */ new Set([...o.ip6, ...hint.ip6addrs ?? []])];
+        o.hostname = o.hostname || hint.name || "";
+      }
+    }
+    const known = /* @__PURE__ */ new Set();
+    for (const s of input.dhcp)
+      if (s[".type"] === "host")
+        asList(s.mac).forEach((m) => known.add(normalizeMac(m)));
+    return [...found.values()].map((o) => {
+      const seg = segs.find((s) => s.name === o.segment);
       return {
-        hostname: lease.hostname ?? "",
-        ip: lease.ipaddr,
-        mac: normalizeMac(lease.macaddr),
-        macType: classifyMac(lease.macaddr),
-        segment: hit.name,
-        vlan: hit.seg ? vlanOf(hit.seg.device, input.network) : "unknown",
-        zone: hit.seg ? zoneOf(hit.name, input.firewall) : "none",
-        dnsProfile: hit.seg ? dnsProfileOf(hit.name, input.dhcp) : "unresolved",
-        reservation: reservationOf(lease.macaddr, lease.ipaddr, input.dhcp),
-        tags: tagsOf(lease.macaddr, input.dhcp),
-        expires: typeof lease.expires === "number" ? lease.expires : 0
+        hostname: o.hostname,
+        ip: o.ip,
+        ip6: o.ip6.join(" "),
+        mac: o.mac,
+        macType: classifyMac(o.mac),
+        admission: known.has(o.mac) ? "known" : "unknown",
+        seenVia: VIA_ORDER.filter((v) => o.via.has(v)),
+        segment: o.segment,
+        vlan: seg ? vlanOf(seg.device, input.network) : "unknown",
+        zone: seg ? zoneOf(o.segment, input.firewall) : "none",
+        dnsProfile: seg ? dnsProfileOf(o.segment, input.dhcp) : "unresolved",
+        reservation: o.ip ? reservationOf(o.mac, o.ip, input.dhcp) : "none",
+        tags: tagsOf(o.mac, input.dhcp),
+        ssid: o.ssid,
+        signal: o.signal,
+        connected: o.connected,
+        expires: o.expires
       };
     });
   }
@@ -245,10 +318,11 @@ var __clientsCore = (() => {
   }
 
   // src/schema.ts
-  var SCHEMA_VERSION = "v1";
+  var SCHEMA_VERSION = "v2";
   var COLUMNS = [
     { key: "hostname", label: "Hostname", type: "text", visible: true, minWidth: 130 },
     { key: "ip", label: "IPv4", type: "ip", visible: true, minWidth: 110 },
+    { key: "ip6", label: "IPv6", type: "text", visible: false, minWidth: 160 },
     { key: "mac", label: "MAC address", type: "text", visible: true, minWidth: 150 },
     {
       key: "macType",
@@ -258,7 +332,28 @@ var __clientsCore = (() => {
       minWidth: 130,
       labels: { local: "locally administered", global: "global", multicast: "multicast", unknown: "unknown" }
     },
+    {
+      // Known = the MAC has a host entry in /etc/config/dhcp. It is not a statement about network access.
+      key: "admission",
+      label: "Admission",
+      type: "enum",
+      visible: true,
+      minWidth: 100,
+      labels: { known: "known", unknown: "unknown" }
+    },
+    {
+      // A neighbour entry only says the router has seen the device, not that it is connected now.
+      key: "seenVia",
+      label: "Seen via",
+      type: "set",
+      visible: true,
+      minWidth: 140,
+      labels: { dhcp: "DHCP", wifi: "Wi-Fi", neighbour: "neighbour" }
+    },
     { key: "segment", label: "Segment", type: "enum", visible: true, minWidth: 100 },
+    { key: "ssid", label: "SSID", type: "text", visible: false, minWidth: 120 },
+    { key: "signal", label: "Signal", type: "signal", visible: true, minWidth: 90 },
+    { key: "connected", label: "Wi-Fi connected", type: "duration", visible: true, minWidth: 110 },
     { key: "vlan", label: "VLAN", type: "enum", visible: false, minWidth: 70 },
     { key: "zone", label: "Firewall zone", type: "enum", visible: false, minWidth: 110 },
     { key: "dnsProfile", label: "DNS profile", type: "enum", visible: false, minWidth: 110 },
@@ -282,6 +377,8 @@ var __clientsCore = (() => {
     return spec.labels?.[value] ?? value;
   }
   function duration(seconds) {
+    if (seconds === null || seconds === void 0)
+      return "";
     if (!(seconds > 0))
       return "0 s";
     const d = Math.floor(seconds / 86400);
@@ -332,13 +429,22 @@ var __clientsCore = (() => {
           column.formatter = (cell) => {
             const wrap = el("span", { class: "cl-tags" });
             for (const tag of cell.getValue() ?? [])
-              wrap.appendChild(el("span", { class: "cl-tag" }, tag));
+              wrap.appendChild(el("span", { class: "cl-tag" }, labelOf(spec, tag)));
             return wrap;
           };
           break;
         case "duration":
           column.sorter = "number";
-          column.formatter = (cell) => el("span", {}, duration(Number(cell.getValue())));
+          column.sorterParams = { alignEmptyValues: "bottom" };
+          column.formatter = (cell) => el("span", {}, duration(cell.getValue()));
+          break;
+        case "signal":
+          column.sorter = "number";
+          column.sorterParams = { alignEmptyValues: "bottom" };
+          column.formatter = (cell) => {
+            const v = cell.getValue();
+            return el("span", {}, typeof v === "number" ? `${v} dBm` : "");
+          };
           break;
       }
       return column;
@@ -436,10 +542,13 @@ var __clientsCore = (() => {
       this.refreshCounters();
     }
     // ---- data ----
-    /** New rows from the router. Filters, sorting and column choice stay as they are. */
-    update(rows) {
+    /**
+     * New rows from the router. Filters, sorting and column choice stay as they are.
+     * notice: shown when some sources could not be read (the rest is still shown).
+     */
+    update(rows, notice = null) {
       this.rows = rows;
-      this.setStale(null);
+      this.setStale(notice);
       this.refreshMenus();
       if (!this.built)
         return this.ready;
@@ -457,13 +566,17 @@ var __clientsCore = (() => {
         const text = [
           row.hostname,
           row.ip,
+          row.ip6,
           row.mac,
           row.macType,
+          row.admission,
           row.segment,
+          row.ssid,
           row.vlan,
           row.zone,
           row.dnsProfile,
           row.reservation,
+          ...row.seenVia,
           ...row.tags
         ].join(" ").toLowerCase();
         if (!text.includes(q))
@@ -513,7 +626,8 @@ var __clientsCore = (() => {
       const shown = this.built ? this.table.getDataCount("active") : 0;
       const local = this.rows.filter((r) => r.macType === "local").length;
       const untagged = this.rows.filter((r) => r.tags.length === 0).length;
-      this.counters.textContent = `${shown} of ${this.rows.length} shown \xB7 ${local} locally administered MAC \xB7 ${untagged} without tag`;
+      const unknown = this.rows.filter((r) => r.admission === "unknown").length;
+      this.counters.textContent = `${shown} of ${this.rows.length} shown \xB7 ${local} locally administered MAC \xB7 ${untagged} without tag \xB7 ${unknown} unknown`;
     }
     // ---- toolbar ----
     buildToolbar() {

@@ -111,10 +111,140 @@ test('rows: one lease end to end', () => {
 	});
 	assert.equal(rows.length, 1);
 	assert.deepEqual(rows[0], {
-		hostname: 'tablet', ip: '10.38.127.108', mac: '0e:88:f7:4d:29:5f', macType: 'local',
+		hostname: 'tablet', ip: '10.38.127.108', ip6: '', mac: '0e:88:f7:4d:29:5f', macType: 'local',
+		admission: 'known', seenVia: [ 'dhcp' ],
 		segment: 'home', vlan: '127', zone: 'home', dnsProfile: 'moderate',
-		reservation: 'none', tags: [ 'ios' ], expires: 60
+		reservation: 'none', tags: [ 'ios' ], ssid: '', signal: null, connected: null, expires: 60
 	});
+});
+
+const wifi = [
+	{ ifname: 'phy0-ap2', ssid: 'WLAN-HOME', networks: [ 'home' ] },
+	{ ifname: 'phy1-ap2', ssid: 'WLAN-HOME', networks: [ 'home' ] },
+	{ ifname: 'phy0-ap9', ssid: 'WLAN-TWO', networks: [ 'twinA', 'twinB' ] },
+	{ ifname: 'phy0-ap8', ssid: 'WLAN-NONE', networks: [] }
+];
+const base = { network, dhcp: [] as Section[], firewall: [] as Section[] };
+
+test('rows: Wi-Fi association without a lease appears; segment from the interface network, not the SSID', () => {
+	const rows = buildRows({
+		...base, leases: [], wifi,
+		assoc: { 'phy0-ap2': [ { mac: 'DE:AD:BE:EF:00:01', signal: -61, connected_time: 120 } ] }
+	});
+	assert.equal(rows.length, 1);
+	assert.equal(rows[0].segment, 'home');
+	assert.equal(rows[0].ssid, 'WLAN-HOME');
+	assert.deepEqual(rows[0].seenVia, [ 'wifi' ]);
+	assert.equal(rows[0].signal, -61);
+	assert.equal(rows[0].connected, 120);
+	assert.equal(rows[0].expires, null);
+	assert.equal(rows[0].ip, '');
+	assert.equal(rows[0].admission, 'unknown');
+	assert.equal(rows[0].macType, 'local');
+});
+
+test('rows: wireless interface with two networks or none is ambiguous or unknown, never guessed', () => {
+	const rows = buildRows({
+		...base, leases: [], wifi,
+		assoc: { 'phy0-ap9': [ { mac: '00:00:00:00:00:01' } ], 'phy0-ap8': [ { mac: '00:00:00:00:00:02' } ] }
+	});
+	assert.deepEqual(rows.map(r => r.segment).sort(), [ 'ambiguous', 'unknown' ]);
+});
+
+test('rows: lease and Wi-Fi observation of one device merge', () => {
+	const rows = buildRows({
+		...base,
+		leases: [ { hostname: 'phone', macaddr: 'AA:00:00:00:00:01', ipaddr: '10.38.127.50', expires: 90 } ],
+		wifi, assoc: { 'phy1-ap2': [ { mac: 'aa:00:00:00:00:01', signal: -50, connected_time: 30 } ] },
+		hints: { 'AA:00:00:00:00:01': { ipaddrs: [ '10.38.127.50' ], ip6addrs: [ 'fe80::1' ], name: 'phone.lan' } }
+	});
+	assert.equal(rows.length, 1);
+	assert.deepEqual(rows[0].seenVia, [ 'dhcp', 'wifi', 'neighbour' ]);
+	assert.equal(rows[0].hostname, 'phone');           // the lease name wins over the neighbour name
+	assert.equal(rows[0].ip6, 'fe80::1');
+	assert.equal(rows[0].expires, 90);
+	assert.equal(rows[0].signal, -50);
+});
+
+test('rows: a device that left the Wi-Fi loses the Wi-Fi mark but keeps the lease', () => {
+	const input = {
+		...base,
+		leases: [ { hostname: 'phone', macaddr: 'aa:00:00:00:00:01', ipaddr: '10.38.127.50', expires: 90 } ], wifi
+	};
+	const on = buildRows({ ...input, assoc: { 'phy1-ap2': [ { mac: 'aa:00:00:00:00:01', signal: -50, connected_time: 30 } ] } });
+	const off = buildRows({ ...input, assoc: { 'phy1-ap2': [] } });
+	assert.deepEqual(on[0].seenVia, [ 'dhcp', 'wifi' ]);
+	assert.deepEqual(off[0].seenVia, [ 'dhcp' ]);
+	assert.equal(off[0].signal, null);
+	assert.equal(off[0].connected, null);
+	assert.equal(off[0].ssid, '');
+});
+
+test('rows: neighbour-only device is marked as seen, nothing more; IPv6-only still shows', () => {
+	const rows = buildRows({
+		...base, leases: [],
+		hints: {
+			'BB:00:00:00:00:01': { ipaddrs: [ '10.38.127.77' ], ip6addrs: [], name: 'ghost' },
+			'BB:00:00:00:00:02': { ipaddrs: [], ip6addrs: [ 'fd00::2' ] },
+			'not-a-mac': { ipaddrs: [ '10.38.127.78' ] }
+		}
+	});
+	assert.equal(rows.length, 2);
+	const ghost = rows.find(r => r.mac === 'bb:00:00:00:00:01')!;
+	assert.deepEqual(ghost.seenVia, [ 'neighbour' ]);
+	assert.equal(ghost.segment, 'home');
+	assert.equal(ghost.hostname, 'ghost');
+	assert.equal(ghost.expires, null);
+	assert.equal(ghost.signal, null);
+	const v6 = rows.find(r => r.mac === 'bb:00:00:00:00:02')!;
+	assert.equal(v6.segment, 'unknown');
+	assert.equal(v6.ip6, 'fd00::2');
+	assert.equal(v6.ip, '');
+});
+
+test('rows: the router itself (any of its own addresses) is not listed as a device', () => {
+	const rows = buildRows({
+		...base, leases: [],
+		hints: {
+			'94:83:C4:E3:C2:A4': { ipaddrs: [ '10.38.127.1', '10.99.0.1' ], ip6addrs: [ 'fe80::1' ], name: 'router' },
+			'BB:00:00:00:00:09': { ipaddrs: [ '10.38.127.77' ] }
+		}
+	});
+	assert.deepEqual(rows.map(r => r.mac), [ 'bb:00:00:00:00:09' ]);
+});
+
+test('rows: identity is MAC plus segment; one MAC on two networks gives two rows', () => {
+	const rows = buildRows({
+		...base,
+		leases: [ { hostname: 'laptop', macaddr: 'CC:00:00:00:00:01', ipaddr: '10.38.127.60', expires: 10 } ],
+		hints: { 'CC:00:00:00:00:01': { ipaddrs: [ '10.38.127.60', '10.99.0.50' ] } }
+	});
+	assert.equal(rows.length, 2);
+	assert.deepEqual(rows.map(r => r.segment).sort(), [ 'ambiguous', 'home' ]);
+	assert.deepEqual(rows.find(r => r.segment === 'home')!.seenVia, [ 'dhcp', 'neighbour' ]);
+});
+
+test('rows: admission is known only when the MAC has a dhcp host entry (address not needed)', () => {
+	const rows = buildRows({
+		...base,
+		dhcp: [ sec('host', 'h1', { mac: 'dd:00:00:00:00:01', tag: 'x' }), sec('host', 'h2', { mac: 'dd:00:00:00:00:02', ip: '10.38.127.9' }) ],
+		leases: [
+			{ macaddr: 'DD:00:00:00:00:01', ipaddr: '10.38.127.1' },
+			{ macaddr: 'DD:00:00:00:00:02', ipaddr: '10.38.127.9' },
+			{ macaddr: 'DD:00:00:00:00:03', ipaddr: '10.38.127.3' }
+		]
+	});
+	assert.deepEqual(rows.map(r => r.admission), [ 'known', 'known', 'unknown' ]);
+});
+
+test('rows: a source that gives nothing never removes what another saw', () => {
+	const leases = [ { hostname: 'a', macaddr: 'EE:00:00:00:00:01', ipaddr: '10.38.127.5', expires: 5 } ];
+	const full = buildRows({ ...base, leases, hints: { 'EE:00:00:00:00:02': { ipaddrs: [ '10.38.127.6' ] } } });
+	const noHints = buildRows({ ...base, leases });
+	const noLeases = buildRows({ ...base, leases: [], hints: { 'EE:00:00:00:00:02': { ipaddrs: [ '10.38.127.6' ] } } });
+	assert.equal(full.length, 2);
+	assert.deepEqual(noHints.map(r => r.mac), [ 'ee:00:00:00:00:01' ]);
+	assert.deepEqual(noLeases.map(r => r.mac), [ 'ee:00:00:00:00:02' ]);
 });
 
 test('csv: formula characters get an apostrophe', () => {

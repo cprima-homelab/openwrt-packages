@@ -19,8 +19,9 @@ const bundle = (await build({
 interface Env { w: any; Core: any; grid: any; captured: { csv?: string; json?: string } }
 
 const row = (o: Record<string, unknown> = {}) => ({
-	hostname: 'host', ip: '10.0.0.1', mac: 'aa:bb:cc:00:00:01', macType: 'global', segment: 'home', vlan: '127',
-	zone: 'home', dnsProfile: 'moderate', reservation: 'none', tags: [] as string[], expires: 60, ...o
+	hostname: 'host', ip: '10.0.0.1', ip6: '', mac: 'aa:bb:cc:00:00:01', macType: 'global', admission: 'known',
+	seenVia: [ 'dhcp' ] as string[], segment: 'home', vlan: '127', zone: 'home', dnsProfile: 'moderate', reservation: 'none',
+	tags: [] as string[], ssid: '', signal: null as number | null, connected: null as number | null, expires: 60 as number | null, ...o
 });
 
 async function env(rows: any[], keepStorage?: Env): Promise<Env> {
@@ -114,7 +115,7 @@ test('hostnames and tags are text, never HTML', async () => {
 	const e = await env([ row({ hostname: evil, tags: [ evil, 'ok' ], segment: evil }) ]);
 	assert.equal(e.w.document.querySelectorAll('img').length, 0);
 	assert.equal(e.w.pwned, undefined);
-	const tags = Array.from(e.w.document.querySelectorAll('.cl-tag')).map((t: any) => t.textContent);
+	const tags = Array.from(e.w.document.querySelectorAll('[tabulator-field="tags"] .cl-tag')).map((t: any) => t.textContent);
 	assert.deepEqual(tags.sort(), [ 'ok', evil ].sort());
 	// filter menus too
 	assert.equal(e.w.document.querySelectorAll('details img').length, 0);
@@ -123,7 +124,7 @@ test('hostnames and tags are text, never HTML', async () => {
 
 test('tags are separate labels; filter by one tag', async () => {
 	const e = await env([ row({ ip: '10.0.0.1', tags: [ 'android', 'tablet' ] }), row({ ip: '10.0.0.2', tags: [ 'ios' ] }), row({ ip: '10.0.0.3' }) ]);
-	assert.equal(e.w.document.querySelectorAll('.cl-tag').length, 3);
+	assert.equal(e.w.document.querySelectorAll('[tabulator-field="tags"] .cl-tag').length, 3);
 	assert.deepEqual(options(e, 'tags'), [ 'android', 'ios', 'tablet' ]);
 	pick(e, 'tags', 'tablet');
 	assert.equal(shown(e), 1);
@@ -169,6 +170,38 @@ test('menu numbers count what the other filters leave (a hidden value shows 0)',
 	assert.equal(label('segment', 'iot'), 'iot (0)');       // no iot row has the ios tag
 	assert.equal(shown(e), 1);
 	assert.ok(options(e, 'tags').includes('tasmota'));     // still listed, so it can be chosen
+});
+
+test('Wi-Fi and neighbour rows: badges, filter, blanks, units, counter', async () => {
+	const e = await env([
+		row({ ip: '10.0.0.1', seenVia: [ 'dhcp', 'wifi' ], ssid: 'WLAN-HOME', signal: -61, connected: 3700 }),
+		row({ ip: '', mac: 'de:ad:be:ef:00:01', macType: 'local', admission: 'unknown', seenVia: [ 'wifi' ], ssid: 'WLAN-HOME', signal: -70, connected: 20, expires: null }),
+		row({ ip: '10.0.0.9', mac: 'bb:00:00:00:00:01', admission: 'unknown', seenVia: [ 'neighbour' ], expires: null })
+	]);
+	const d = e.w.document;
+	const cell = (n: number, field: string) => d.querySelectorAll('.tabulator-row')[n].querySelector(`[tabulator-field="${field}"]`).textContent;
+	assert.deepEqual(options(e, 'seenVia'), [ 'dhcp', 'neighbour', 'wifi' ]);
+	const badges = Array.from(d.querySelectorAll('[tabulator-field="seenVia"] .cl-tag')).map((x: any) => x.textContent).sort();
+	assert.deepEqual(badges, [ 'DHCP', 'Wi-Fi', 'Wi-Fi', 'neighbour' ]);
+	assert.match(d.querySelector('.cl-counters').textContent, /3 of 3 shown .* 2 unknown/);
+	// no lease: Lease left is blank, not "0 s"; no Wi-Fi: Signal is blank
+	const rows = Array.from(d.querySelectorAll('.tabulator-row')) as any[];
+	const leftCells = rows.map(r => r.querySelector('[tabulator-field="expires"]').textContent);
+	assert.deepEqual(leftCells.sort(), [ '', '', '1 min' ]);
+	assert.ok(rows.some(r => r.querySelector('[tabulator-field="signal"]').textContent === '-61 dBm'));
+	pick(e, 'seenVia', 'wifi');
+	assert.equal(shown(e), 2);
+	pick(e, 'admission', 'unknown');
+	assert.equal(shown(e), 1);
+	// the menu number counts what the other filters leave
+	const label = (key: string, value: string) => menu(e, key).querySelector(`input[data-value="${value}"]`)!.parentElement!.textContent!.trim();
+	assert.equal(label('seenVia', 'neighbour'), 'neighbour (1)');   // the unknown neighbour-only row
+	assert.equal(label('seenVia', 'dhcp'), 'DHCP (0)');   // the only DHCP row is a known device
+	// sorting empty values must not break the table
+	e.grid.table.setSort('signal', 'asc');
+	e.grid.table.setSort('expires', 'desc');
+	assert.equal(shown(e), 1);
+	void cell;
 });
 
 test('refresh keeps filters; new tag appears; expired lease disappears', async () => {

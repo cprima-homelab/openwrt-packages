@@ -7,9 +7,9 @@ import { safeCell } from './csv.ts';
 import { ipToInt } from './normalize.ts';
 import { el } from './dom.ts';
 
-export const SCHEMA_VERSION = 'v1';
+export const SCHEMA_VERSION = 'v2';
 
-export type ColumnType = 'text' | 'ip' | 'enum' | 'set' | 'duration';
+export type ColumnType = 'text' | 'ip' | 'enum' | 'set' | 'duration' | 'signal';
 
 export interface ColumnSpec {
 	key: keyof Row & string;
@@ -25,12 +25,26 @@ export interface ColumnSpec {
 export const COLUMNS: ColumnSpec[] = [
 	{ key: 'hostname', label: 'Hostname', type: 'text', visible: true, minWidth: 130 },
 	{ key: 'ip', label: 'IPv4', type: 'ip', visible: true, minWidth: 110 },
+	{ key: 'ip6', label: 'IPv6', type: 'text', visible: false, minWidth: 160 },
 	{ key: 'mac', label: 'MAC address', type: 'text', visible: true, minWidth: 150 },
 	{
 		key: 'macType', label: 'MAC type', type: 'enum', visible: true, minWidth: 130,
 		labels: { local: 'locally administered', global: 'global', multicast: 'multicast', unknown: 'unknown' }
 	},
+	{
+		// Known = the MAC has a host entry in /etc/config/dhcp. It is not a statement about network access.
+		key: 'admission', label: 'Admission', type: 'enum', visible: true, minWidth: 100,
+		labels: { known: 'known', unknown: 'unknown' }
+	},
+	{
+		// A neighbour entry only says the router has seen the device, not that it is connected now.
+		key: 'seenVia', label: 'Seen via', type: 'set', visible: true, minWidth: 140,
+		labels: { dhcp: 'DHCP', wifi: 'Wi-Fi', neighbour: 'neighbour' }
+	},
 	{ key: 'segment', label: 'Segment', type: 'enum', visible: true, minWidth: 100 },
+	{ key: 'ssid', label: 'SSID', type: 'text', visible: false, minWidth: 120 },
+	{ key: 'signal', label: 'Signal', type: 'signal', visible: true, minWidth: 90 },
+	{ key: 'connected', label: 'Wi-Fi connected', type: 'duration', visible: true, minWidth: 110 },
 	{ key: 'vlan', label: 'VLAN', type: 'enum', visible: false, minWidth: 70 },
 	{ key: 'zone', label: 'Firewall zone', type: 'enum', visible: false, minWidth: 110 },
 	{ key: 'dnsProfile', label: 'DNS profile', type: 'enum', visible: false, minWidth: 110 },
@@ -49,7 +63,9 @@ export function labelOf(spec: ColumnSpec, value: string): string {
 	return spec.labels?.[value] ?? value;
 }
 
-export function duration(seconds: number): string {
+export function duration(seconds: number | null): string {
+	if (seconds === null || seconds === undefined)
+		return '';
 	if (!(seconds > 0))
 		return '0 s';
 	const d = Math.floor(seconds / 86400);
@@ -110,13 +126,22 @@ export function tabulatorColumns(specs: ColumnSpec[] = COLUMNS): Record<string, 
 			column.formatter = (cell: { getValue(): string[] }) => {
 				const wrap = el('span', { class: 'cl-tags' });
 				for (const tag of cell.getValue() ?? [])
-					wrap.appendChild(el('span', { class: 'cl-tag' }, tag));
+					wrap.appendChild(el('span', { class: 'cl-tag' }, labelOf(spec, tag)));
 				return wrap;
 			};
 			break;
 		case 'duration':
 			column.sorter = 'number';
-			column.formatter = (cell: { getValue(): number }) => el('span', {}, duration(Number(cell.getValue())));
+			column.sorterParams = { alignEmptyValues: 'bottom' };
+			column.formatter = (cell: { getValue(): number | null }) => el('span', {}, duration(cell.getValue()));
+			break;
+		case 'signal':
+			column.sorter = 'number';
+			column.sorterParams = { alignEmptyValues: 'bottom' };
+			column.formatter = (cell: { getValue(): number | null }) => {
+				const v = cell.getValue();
+				return el('span', {}, typeof v === 'number' ? `${v} dBm` : '');
+			};
 			break;
 		}
 		return column;

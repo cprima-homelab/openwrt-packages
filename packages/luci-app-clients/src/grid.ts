@@ -123,10 +123,13 @@ export class ClientsGrid {
 
 	// ---- data ----
 
-	/** New rows from the router. Filters, sorting and column choice stay as they are. */
-	update(rows: Row[]): Promise<void> {
+	/**
+	 * New rows from the router. Filters, sorting and column choice stay as they are.
+	 * notice: shown when some sources could not be read (the rest is still shown).
+	 */
+	update(rows: Row[], notice: string | null = null): Promise<void> {
 		this.rows = rows;
-		this.setStale(null);
+		this.setStale(notice);
 		this.refreshMenus();
 		if (!this.built)
 			return this.ready;
@@ -146,8 +149,8 @@ export class ClientsGrid {
 	private passes(row: Row, exceptMenu?: string): boolean {
 		const q = this.state.search.trim().toLowerCase();
 		if (q) {
-			const text = [ row.hostname, row.ip, row.mac, row.macType, row.segment, row.vlan, row.zone,
-				row.dnsProfile, row.reservation, ...row.tags ].join(' ').toLowerCase();
+			const text = [ row.hostname, row.ip, row.ip6, row.mac, row.macType, row.admission, row.segment, row.ssid, row.vlan, row.zone,
+				row.dnsProfile, row.reservation, ...row.seenVia, ...row.tags ].join(' ').toLowerCase();
 			if (!text.includes(q))
 				return false;
 		}
@@ -195,7 +198,8 @@ export class ClientsGrid {
 		const shown = this.built ? this.table.getDataCount('active') : 0;
 		const local = this.rows.filter(r => r.macType === 'local').length;
 		const untagged = this.rows.filter(r => r.tags.length === 0).length;
-		this.counters.textContent = `${shown} of ${this.rows.length} shown · ${local} locally administered MAC · ${untagged} without tag`;
+		const unknown = this.rows.filter(r => r.admission === 'unknown').length;
+		this.counters.textContent = `${shown} of ${this.rows.length} shown · ${local} locally administered MAC · ${untagged} without tag · ${unknown} unknown`;
 	}
 
 	// ---- toolbar ----

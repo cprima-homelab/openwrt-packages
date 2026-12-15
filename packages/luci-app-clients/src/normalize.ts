@@ -1,5 +1,5 @@
 // Pure functions: turn the router's answers (leases and UCI sections) into one
-// row per active lease. No LuCI, no browser, no Tabulator in here, so every
+// row per device and segment (leases, Wi-Fi associations, neighbours). No LuCI, no browser, no Tabulator in here, so every
 // rule is testable on the PC.
 
 export type MacType = 'global' | 'local' | 'multicast' | 'unknown';
@@ -19,25 +19,67 @@ export interface Section {
 	[option: string]: unknown;
 }
 
+/** One entry of luci-rpc getHostHints: what the router has seen of a MAC (no state is kept). */
+export interface HostHint {
+	ipaddrs?: string[];
+	ip6addrs?: string[];
+	name?: string;
+}
+
+/** A wireless access point interface from "network.wireless status", reduced to what is needed. */
+export interface WifiIface {
+	ifname: string;
+	ssid: string;
+	/** Logical networks of the interface (names of network interfaces). */
+	networks: string[];
+}
+
+/** One station of "iwinfo assoclist". */
+export interface Assoc {
+	mac: string;
+	signal?: number;
+	connected_time?: number;
+}
+
 export interface Inputs {
 	leases: Lease[];
+	hints?: Record<string, HostHint>;
+	wifi?: WifiIface[];
+	/** Stations per interface name (key = WifiIface.ifname). */
+	assoc?: Record<string, Assoc[]>;
 	network: Section[];
 	dhcp: Section[];
 	firewall: Section[];
 }
 
+export type Via = 'dhcp' | 'wifi' | 'neighbour';
+export type Admission = 'known' | 'unknown';
+
 export interface Row {
 	hostname: string;
+	/** First IPv4 address; empty when none is known. */
 	ip: string;
+	/** IPv6 addresses seen for the MAC, separated by spaces. */
+	ip6: string;
 	mac: string;
 	macType: MacType;
+	/** Known = the MAC has a host entry in /etc/config/dhcp. It says nothing about network access. */
+	admission: Admission;
+	/** Which sources observed this device on this segment. */
+	seenVia: Via[];
 	segment: string;
 	vlan: string;
 	zone: string;
 	dnsProfile: string;
 	reservation: ReservationState;
 	tags: string[];
-	expires: number;
+	ssid: string;
+	/** dBm, only for a current Wi-Fi association. */
+	signal: number | null;
+	/** Seconds associated, only for a current Wi-Fi association. */
+	connected: number | null;
+	/** Seconds of lease left, only for a DHCP lease. */
+	expires: number | null;
 }
 
 export interface Segment {
@@ -234,22 +276,126 @@ export function tagsOf(mac: string, dhcp: Section[]): string[] {
 	return [ ...tags ].sort();
 }
 
+interface Observation {
+	mac: string;
+	segment: string;
+	hostname: string;
+	ip: string;
+	ip6: string[];
+	via: Set<Via>;
+	ssid: string;
+	signal: number | null;
+	connected: number | null;
+	expires: number | null;
+}
+
+/** Addresses of the router itself (IPv4 of its network interfaces). The router is not a client. */
+export function ownAddresses(network: Section[]): Set<string> {
+	const own = new Set<string>();
+	for (const s of network)
+		if (s['.type'] === 'interface')
+			for (const a of asList(s.ipaddr))
+				own.add(a.split('/')[0]);
+	return own;
+}
+
+const VIA_ORDER: Via[] = [ 'dhcp', 'wifi', 'neighbour' ];
+
+/** Segment of a wireless interface: its one logical network. Never guessed from the SSID. */
+function wifiSegment(iface: WifiIface): string {
+	if (iface.networks.length === 1)
+		return iface.networks[0];
+	return iface.networks.length === 0 ? 'unknown' : 'ambiguous';
+}
+
+/**
+ * One row per device (MAC) and segment, merged from what each source saw:
+ * DHCP lease, current Wi-Fi association, and the router's neighbour list (which
+ * only says "seen", not "connected now"). A missing or empty source simply
+ * contributes nothing; it never removes what another source saw.
+ */
 export function buildRows(input: Inputs): Row[] {
 	const segs = segments(input.network);
-	return input.leases.map(lease => {
-		const hit = matchSegment(lease.ipaddr, segs);
+	const found = new Map<string, Observation>();
+	const observe = (macRaw: string, segment: string): Observation => {
+		const mac = normalizeMac(macRaw);
+		const key = `${mac}|${segment}`;
+		let o = found.get(key);
+		if (!o) {
+			o = { mac, segment, hostname: '', ip: '', ip6: [], via: new Set(), ssid: '', signal: null, connected: null, expires: null };
+			found.set(key, o);
+		}
+		return o;
+	};
+
+	for (const lease of input.leases) {
+		const o = observe(lease.macaddr, matchSegment(lease.ipaddr, segs).name);
+		o.via.add('dhcp');
+		o.ip = o.ip || lease.ipaddr;
+		o.hostname = o.hostname || lease.hostname || '';
+		o.expires = typeof lease.expires === 'number' ? lease.expires : 0;
+	}
+
+	for (const iface of input.wifi ?? []) {
+		const segment = wifiSegment(iface);
+		for (const station of input.assoc?.[iface.ifname] ?? []) {
+			const o = observe(station.mac, segment);
+			o.via.add('wifi');
+			o.ssid = iface.ssid;
+			o.signal = typeof station.signal === 'number' ? station.signal : null;
+			o.connected = typeof station.connected_time === 'number' ? station.connected_time : null;
+		}
+	}
+
+	const own = ownAddresses(input.network);
+	const hints = Object.entries(input.hints ?? {})
+		.filter(([ mac ]) => MAC.test(mac))
+		.filter(([ , hint ]) => !(hint.ipaddrs ?? []).some(ip => own.has(ip)));
+	for (const [ mac, hint ] of hints)
+		for (const ip of hint.ipaddrs ?? []) {
+			const o = observe(mac, matchSegment(ip, segs).name);
+			o.via.add('neighbour');
+			o.ip = o.ip || ip;
+		}
+	for (const [ mac, hint ] of hints) {
+		const m = normalizeMac(mac);
+		let rows = [ ...found.values() ].filter(o => o.mac === m);
+		if (rows.length === 0 && (hint.ip6addrs ?? []).length > 0) {
+			const o = observe(mac, 'unknown');
+			o.via.add('neighbour');
+			rows = [ o ];
+		}
+		for (const o of rows) {
+			o.ip6 = [ ...new Set([ ...o.ip6, ...(hint.ip6addrs ?? []) ]) ];
+			o.hostname = o.hostname || hint.name || '';
+		}
+	}
+
+	const known = new Set<string>();
+	for (const s of input.dhcp)
+		if (s['.type'] === 'host')
+			asList(s.mac).forEach(m => known.add(normalizeMac(m)));
+
+	return [ ...found.values() ].map(o => {
+		const seg = segs.find(s => s.name === o.segment);
 		return {
-			hostname: lease.hostname ?? '',
-			ip: lease.ipaddr,
-			mac: normalizeMac(lease.macaddr),
-			macType: classifyMac(lease.macaddr),
-			segment: hit.name,
-			vlan: hit.seg ? vlanOf(hit.seg.device, input.network) : 'unknown',
-			zone: hit.seg ? zoneOf(hit.name, input.firewall) : 'none',
-			dnsProfile: hit.seg ? dnsProfileOf(hit.name, input.dhcp) : 'unresolved',
-			reservation: reservationOf(lease.macaddr, lease.ipaddr, input.dhcp),
-			tags: tagsOf(lease.macaddr, input.dhcp),
-			expires: typeof lease.expires === 'number' ? lease.expires : 0
-		};
+			hostname: o.hostname,
+			ip: o.ip,
+			ip6: o.ip6.join(' '),
+			mac: o.mac,
+			macType: classifyMac(o.mac),
+			admission: known.has(o.mac) ? 'known' : 'unknown',
+			seenVia: VIA_ORDER.filter(v => o.via.has(v)),
+			segment: o.segment,
+			vlan: seg ? vlanOf(seg.device, input.network) : 'unknown',
+			zone: seg ? zoneOf(o.segment, input.firewall) : 'none',
+			dnsProfile: seg ? dnsProfileOf(o.segment, input.dhcp) : 'unresolved',
+			reservation: o.ip ? reservationOf(o.mac, o.ip, input.dhcp) : 'none',
+			tags: tagsOf(o.mac, input.dhcp),
+			ssid: o.ssid,
+			signal: o.signal,
+			connected: o.connected,
+			expires: o.expires
+		} satisfies Row;
 	});
 }

@@ -1,12 +1,32 @@
 {
 	"luci-app-clients": {
-		"description": "Show active DHCP leases with network segment, MAC type and tags (read only)",
+		"description": "Show devices seen by DHCP, Wi-Fi and the neighbour list with network segment, MAC type and tags (read only)",
 		"read": {
 			"ubus": {
-				"luci-rpc": ["getDHCPLeases"],
-				"uci": ["get"]
+				"luci-rpc": [
+					"getDHCPLeases",
+					"getHostHints"
+				],
+				"iwinfo": [
+					"assoclist"
+				],
+				"file": [
+					"exec"
+				],
+				"uci": [
+					"get"
+				]
 			},
-			"uci": ["network", "dhcp", "firewall"]
+			"file": {
+				"/usr/libexec/luci-app-clients-wifi": [
+					"exec"
+				]
+			},
+			"uci": [
+				"network",
+				"dhcp",
+				"firewall"
+			]
 		}
 	}
 }

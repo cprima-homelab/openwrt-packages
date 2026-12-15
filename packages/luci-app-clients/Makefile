@@ -1,7 +1,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-clients
-PKG_VERSION:=0.0.2
+PKG_VERSION:=0.0.3
 PKG_RELEASE:=1
 
 PKG_LICENSE:=Apache-2.0
@@ -18,15 +18,17 @@ define Package/luci-app-clients
 endef
 
 define Package/luci-app-clients/description
-  Status > Clients: active DHCP leases from all name service instances, joined with
-  network segment, VLAN, firewall zone, DNS profile, MAC type (locally administered
-  or not), reservation state and tags. Sort, filter, group, export. Read only.
+  Status > Clients: devices seen by DHCP, Wi-Fi association and the neighbour list,
+  joined with network segment, VLAN, firewall zone, DNS profile, MAC type (locally
+  administered or not), reservation state and tags. Sort, filter, group, export. Read only.
 endef
 
 define Build/Compile
 endef
 
 define Package/luci-app-clients/install
+	$(INSTALL_DIR) $(1)/usr/libexec
+	$(INSTALL_BIN) ./files/usr/libexec/luci-app-clients-wifi $(1)/usr/libexec/luci-app-clients-wifi
 	$(INSTALL_DIR) $(1)/usr/share/luci/menu.d
 	$(INSTALL_DATA) ./files/usr/share/luci/menu.d/luci-app-clients.json \
 		$(1)/usr/share/luci/menu.d/luci-app-clients.json
