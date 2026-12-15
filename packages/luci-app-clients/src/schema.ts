@@ -1,0 +1,124 @@
+// One list describes every column. Table definition, filter bar, labels and
+// the CSV protection are all derived from it, so a column cannot exist
+// without the protection.
+
+import type { Row } from './normalize.ts';
+import { safeCell } from './csv.ts';
+import { ipToInt } from './normalize.ts';
+import { el } from './dom.ts';
+
+export const SCHEMA_VERSION = 'v1';
+
+export type ColumnType = 'text' | 'ip' | 'enum' | 'set' | 'duration';
+
+export interface ColumnSpec {
+	key: keyof Row & string;
+	label: string;
+	type: ColumnType;
+	/** Shown at first visit; the user can change it (kept in the browser). */
+	visible: boolean;
+	/** For enum columns: raw value -> text shown. Unlisted values show as they are. */
+	labels?: Record<string, string>;
+	minWidth: number;
+}
+
+export const COLUMNS: ColumnSpec[] = [
+	{ key: 'hostname', label: 'Hostname', type: 'text', visible: true, minWidth: 130 },
+	{ key: 'ip', label: 'IPv4', type: 'ip', visible: true, minWidth: 110 },
+	{ key: 'mac', label: 'MAC address', type: 'text', visible: true, minWidth: 150 },
+	{
+		key: 'macType', label: 'MAC type', type: 'enum', visible: true, minWidth: 130,
+		labels: { local: 'locally administered', global: 'global', multicast: 'multicast', unknown: 'unknown' }
+	},
+	{ key: 'segment', label: 'Segment', type: 'enum', visible: true, minWidth: 100 },
+	{ key: 'vlan', label: 'VLAN', type: 'enum', visible: false, minWidth: 70 },
+	{ key: 'zone', label: 'Firewall zone', type: 'enum', visible: false, minWidth: 110 },
+	{ key: 'dnsProfile', label: 'DNS profile', type: 'enum', visible: false, minWidth: 110 },
+	{
+		key: 'reservation', label: 'Reservation', type: 'enum', visible: false, minWidth: 130,
+		labels: {
+			none: 'none', match: 'reserved', mismatch: 'reserved for another address',
+			'address-taken': 'address reserved for another device'
+		}
+	},
+	{ key: 'tags', label: 'Tags', type: 'set', visible: true, minWidth: 140 },
+	{ key: 'expires', label: 'Lease left', type: 'duration', visible: true, minWidth: 90 }
+];
+
+export function labelOf(spec: ColumnSpec, value: string): string {
+	return spec.labels?.[value] ?? value;
+}
+
+export function duration(seconds: number): string {
+	if (!(seconds > 0))
+		return '0 s';
+	const d = Math.floor(seconds / 86400);
+	const h = Math.floor(seconds % 86400 / 3600);
+	const m = Math.floor(seconds % 3600 / 60);
+	const s = Math.floor(seconds % 60);
+	if (d)
+		return `${d} d ${h} h`;
+	if (h)
+		return `${h} h ${m} min`;
+	if (m)
+		return `${m} min`;
+	return `${s} s`;
+}
+
+function ipSorter(a: unknown, b: unknown): number {
+	return (ipToInt(String(a)) ?? -1) - (ipToInt(String(b)) ?? -1);
+}
+
+/**
+ * Export value of a cell, for every file type Tabulator writes from the columns
+ * (CSV, and anything else that could be opened in a spreadsheet). Tabulator does
+ * not tell this function which file type is written, so it cannot be skipped for
+ * JSON: the JSON button writes the raw rows itself (see grid.ts).
+ */
+export function exportValue(value: unknown): unknown {
+	return safeCell(value);
+}
+
+/** Tabulator column definitions. Every column gets the CSV protection here and nowhere else. */
+export function tabulatorColumns(specs: ColumnSpec[] = COLUMNS): Record<string, unknown>[] {
+	return specs.map(spec => {
+		const column: Record<string, unknown> = {
+			title: spec.label,
+			field: spec.key,
+			minWidth: spec.minWidth,
+			visible: spec.visible,
+			// Central CSV protection: text that a spreadsheet would run as a formula.
+			accessorDownload: exportValue
+		};
+		switch (spec.type) {
+		case 'text':
+			column.formatter = 'plaintext';
+			column.headerFilter = 'input';
+			column.headerFilterPlaceholder = spec.label;
+			break;
+		case 'ip':
+			column.sorter = ipSorter;
+			column.formatter = 'plaintext';
+			column.headerFilter = 'input';
+			column.headerFilterPlaceholder = spec.label;
+			break;
+		case 'enum':
+			column.formatter = (cell: { getValue(): string }) => el('span', {}, labelOf(spec, String(cell.getValue())));
+			break;
+		case 'set':
+			column.sorter = (a: unknown, b: unknown) => String(a).localeCompare(String(b));
+			column.formatter = (cell: { getValue(): string[] }) => {
+				const wrap = el('span', { class: 'cl-tags' });
+				for (const tag of cell.getValue() ?? [])
+					wrap.appendChild(el('span', { class: 'cl-tag' }, tag));
+				return wrap;
+			};
+			break;
+		case 'duration':
+			column.sorter = 'number';
+			column.formatter = (cell: { getValue(): number }) => el('span', {}, duration(Number(cell.getValue())));
+			break;
+		}
+		return column;
+	});
+}

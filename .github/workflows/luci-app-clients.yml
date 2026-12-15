@@ -1,0 +1,35 @@
+name: luci-app-clients
+
+on:
+  push:
+    branches: [development]
+    paths:
+      - 'packages/luci-app-clients/**'
+      - 'packages/luci-lib-tabulator/**'
+      - '.github/workflows/luci-app-clients.yml'
+  pull_request:
+    paths:
+      - 'packages/luci-app-clients/**'
+      - 'packages/luci-lib-tabulator/**'
+      - '.github/workflows/luci-app-clients.yml'
+
+jobs:
+  verify:
+    name: Tests and generated files
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Vendored Tabulator is unchanged
+        working-directory: packages/luci-lib-tabulator
+        run: sha256sum -c SHA256SUMS
+
+      # npm ci, typecheck, tests (jsdom, real Tabulator), rebuild core.js,
+      # then fail if the rebuilt file differs from the committed one.
+      - name: Build, test, compare generated files
+        working-directory: packages/luci-app-clients
+        run: npm run verify

@@ -1,0 +1,19 @@
+{
+  "name": "luci-app-clients",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Build and test tooling only. Nothing in this folder runs on the router except the compiled files under files/.",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node --test tests/",
+    "build": "node build.mjs",
+    "verify": "npm ci && npm run typecheck && npm test && npm run build && git diff --exit-code -- files/www/"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "esbuild": "^0.25.0",
+    "jsdom": "^26.0.0",
+    "typescript": "^5.8.0"
+  }
+}

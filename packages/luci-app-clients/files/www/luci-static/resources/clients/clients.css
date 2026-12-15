@@ -1,0 +1,231 @@
+/*
+ * Page "Clients". Colours come from the theme (page text colour, system Canvas colours),
+ * so the bootstrap, bootstrap-dark and bootstrap-light themes all fit without own values.
+ */
+.cl-root {
+	--cl-line: color-mix(in srgb, currentColor 25%, transparent);
+	--cl-soft: color-mix(in srgb, currentColor 8%, transparent);
+	--cl-hover: color-mix(in srgb, currentColor 14%, transparent);
+	width: 100%;
+}
+
+.cl-toolbar {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: .5em;
+	margin-bottom: .5em;
+}
+
+.cl-search {
+	flex: 1 1 14em;
+	min-width: 10em;
+}
+
+.cl-menu {
+	position: relative;
+}
+
+.cl-menu > summary {
+	cursor: pointer;
+	list-style: none;
+	padding: .3em .7em;
+	border: 1px solid var(--cl-line);
+	border-radius: 4px;
+	white-space: nowrap;
+	user-select: none;
+}
+
+.cl-menu > summary::-webkit-details-marker {
+	display: none;
+}
+
+.cl-menu[open] > summary {
+	background: var(--cl-soft);
+}
+
+/* A menu with a choice stands out, and every active filter is also listed as a chip. */
+.cl-menu.cl-on > summary {
+	font-weight: 600;
+	border-color: currentColor;
+	background: var(--cl-hover);
+}
+
+.cl-chips {
+	display: flex;
+	flex-wrap: wrap;
+	gap: .4em;
+	margin: 0 0 .5em;
+}
+
+.cl-chips[hidden] {
+	display: none;
+}
+
+.cl-chip {
+	cursor: pointer;
+	padding: .1em .7em;
+	border: 1px solid currentColor;
+	border-radius: 1em;
+	background: var(--cl-hover);
+	color: inherit;
+	font: inherit;
+}
+
+.cl-chip:hover {
+	background: var(--cl-line);
+}
+
+.cl-menu-body {
+	position: absolute;
+	z-index: 30;
+	top: 100%;
+	left: 0;
+	min-width: 14em;
+	max-height: 20em;
+	overflow: auto;
+	margin-top: 2px;
+	padding: .4em .6em;
+	background: Canvas;
+	color: CanvasText;
+	border: 1px solid var(--cl-line);
+	border-radius: 4px;
+	box-shadow: 0 4px 12px rgba(0, 0, 0, .25);
+}
+
+.cl-menu-body label {
+	display: block;
+	padding: .15em 0;
+	white-space: nowrap;
+	cursor: pointer;
+}
+
+.cl-empty {
+	opacity: .7;
+}
+
+.cl-counters {
+	margin: .25em 0 .5em;
+	opacity: .8;
+}
+
+.cl-stale {
+	margin: 0 0 .5em;
+	padding: .4em .7em;
+	border: 1px solid var(--cl-line);
+	border-left-width: 4px;
+	background: var(--cl-soft);
+}
+
+.cl-stale[hidden] {
+	display: none;
+}
+
+.cl-grid {
+	overflow-x: auto;
+}
+
+/* Tabulator: replace its own grey theme by the page's colours. */
+.cl-root .tabulator {
+	background: transparent;
+	color: inherit;
+	font-size: inherit;
+	border: 1px solid var(--cl-line);
+}
+
+.cl-root .tabulator .tabulator-header,
+.cl-root .tabulator .tabulator-header .tabulator-col {
+	background: var(--cl-soft);
+	color: inherit;
+	border-color: var(--cl-line);
+}
+
+.cl-root .tabulator .tabulator-header .tabulator-col:hover {
+	background: var(--cl-hover);
+}
+
+.cl-root .tabulator .tabulator-header .tabulator-header-filter input {
+	background: Canvas;
+	color: CanvasText;
+	border: 1px solid var(--cl-line);
+	border-radius: 3px;
+	padding: .15em .35em;
+}
+
+.cl-root .tabulator .tabulator-tableholder .tabulator-table {
+	background: transparent;
+	color: inherit;
+}
+
+.cl-root .tabulator-row,
+.cl-root .tabulator-row.tabulator-row-even {
+	background: transparent;
+	color: inherit;
+	border-color: var(--cl-line);
+}
+
+.cl-root .tabulator-row.tabulator-row-even {
+	background: var(--cl-soft);
+}
+
+.cl-root .tabulator-row.tabulator-selectable:hover {
+	background: var(--cl-hover);
+	cursor: default;
+}
+
+.cl-root .tabulator-row .tabulator-cell {
+	border-color: var(--cl-line);
+}
+
+.cl-root .tabulator-row.tabulator-group {
+	background: var(--cl-hover);
+	color: inherit;
+	border-color: var(--cl-line);
+}
+
+.cl-root .tabulator-row.tabulator-group span,
+.cl-root .tabulator-row.tabulator-group .tabulator-arrow {
+	color: inherit;
+}
+
+.cl-root .tabulator-row.tabulator-group .tabulator-arrow {
+	border-top-color: currentColor;
+	border-left-color: transparent;
+	border-right-color: transparent;
+}
+
+.cl-root .tabulator-row.tabulator-group.tabulator-group-visible .tabulator-arrow {
+	border-top-color: transparent;
+	border-bottom-color: currentColor;
+}
+
+.cl-root .tabulator .tabulator-col .tabulator-arrow {
+	border-bottom-color: currentColor;
+	border-top-color: currentColor;
+}
+
+.cl-tag {
+	display: inline-block;
+	margin: 0 .25em .15em 0;
+	padding: 0 .55em;
+	border: 1px solid var(--cl-line);
+	border-radius: 1em;
+	background: var(--cl-soft);
+	font-size: .9em;
+	white-space: nowrap;
+}
+
+@media (max-width: 640px) {
+	.cl-toolbar > * {
+		flex: 1 1 8em;
+	}
+
+	.cl-search {
+		flex-basis: 100%;
+	}
+
+	.cl-menu-body {
+		position: static;
+		box-shadow: none;
+	}
+}

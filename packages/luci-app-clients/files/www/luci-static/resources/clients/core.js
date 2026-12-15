@@ -1,0 +1,652 @@
+'use strict';
+'require baseclass';
+// Generated from src/ by build.mjs. Do not edit.
+"use strict";
+var __clientsCore = (() => {
+  var __defProp = Object.defineProperty;
+  var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+  var __getOwnPropNames = Object.getOwnPropertyNames;
+  var __hasOwnProp = Object.prototype.hasOwnProperty;
+  var __export = (target, all) => {
+    for (var name in all)
+      __defProp(target, name, { get: all[name], enumerable: true });
+  };
+  var __copyProps = (to, from, except, desc) => {
+    if (from && typeof from === "object" || typeof from === "function") {
+      for (let key of __getOwnPropNames(from))
+        if (!__hasOwnProp.call(to, key) && key !== except)
+          __defProp(to, key, { get: () => from[key], enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable });
+    }
+    return to;
+  };
+  var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
+
+  // src/index.ts
+  var index_exports = {};
+  __export(index_exports, {
+    COLUMNS: () => COLUMNS,
+    ClientsGrid: () => ClientsGrid,
+    SCHEMA_VERSION: () => SCHEMA_VERSION,
+    buildRows: () => buildRows,
+    classifyMac: () => classifyMac,
+    safeCell: () => safeCell,
+    tabulatorColumns: () => tabulatorColumns,
+    toCsv: () => toCsv
+  });
+
+  // src/normalize.ts
+  var MAC = /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/i;
+  function classifyMac(mac) {
+    if (typeof mac !== "string" || !MAC.test(mac))
+      return "unknown";
+    const first = parseInt(mac.slice(0, 2), 16);
+    if (first & 1)
+      return "multicast";
+    return first & 2 ? "local" : "global";
+  }
+  function normalizeMac(mac) {
+    return String(mac).trim().toLowerCase();
+  }
+  function asList(value) {
+    if (value === void 0 || value === null)
+      return [];
+    const items = Array.isArray(value) ? value : [value];
+    return items.flatMap((v) => String(v).split(/\s+/)).filter((v) => v !== "");
+  }
+  function ipToInt(ip) {
+    const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(String(ip));
+    if (!m)
+      return null;
+    const parts = m.slice(1).map(Number);
+    if (parts.some((p) => p > 255))
+      return null;
+    return ((parts[0] * 256 + parts[1]) * 256 + parts[2]) * 256 + parts[3];
+  }
+  function netmaskToPrefix(mask) {
+    const n = ipToInt(mask);
+    if (n === null)
+      return null;
+    let bits = 0;
+    let seen0 = false;
+    for (let i = 31; i >= 0; i--) {
+      const one = Math.floor(n / 2 ** i) % 2 === 1;
+      if (one && seen0)
+        return null;
+      if (one)
+        bits++;
+      else
+        seen0 = true;
+    }
+    return bits;
+  }
+  function segments(network) {
+    const result = [];
+    for (const s of network) {
+      if (s[".type"] !== "interface")
+        continue;
+      for (const entry of asList(s.ipaddr)) {
+        let address = entry;
+        let prefix = null;
+        const slash = entry.indexOf("/");
+        if (slash >= 0) {
+          address = entry.slice(0, slash);
+          prefix = Number(entry.slice(slash + 1));
+        } else if (typeof s.netmask === "string") {
+          prefix = netmaskToPrefix(s.netmask);
+        }
+        const ip = ipToInt(address);
+        if (ip === null || prefix === null || !Number.isInteger(prefix) || prefix < 0 || prefix > 32)
+          continue;
+        const size = 2 ** (32 - prefix);
+        result.push({
+          name: s[".name"],
+          device: typeof s.device === "string" ? s.device : "",
+          base: Math.floor(ip / size) * size,
+          prefix
+        });
+      }
+    }
+    return result;
+  }
+  function matchSegment(ip, segs) {
+    const n = ipToInt(ip);
+    if (n === null)
+      return { name: "unknown" };
+    let best = [];
+    for (const seg of segs) {
+      const size = 2 ** (32 - seg.prefix);
+      if (Math.floor(n / size) * size !== seg.base)
+        continue;
+      if (best.length === 0 || seg.prefix > best[0].prefix)
+        best = [seg];
+      else if (seg.prefix === best[0].prefix)
+        best.push(seg);
+    }
+    if (best.length === 0)
+      return { name: "unknown" };
+    if (best.length > 1)
+      return { name: "ambiguous" };
+    return { name: best[0].name, seg: best[0] };
+  }
+  function vlanOf(device, network) {
+    for (const s of network) {
+      if (s[".type"] !== "bridge-vlan")
+        continue;
+      if (`${s.device}.${s.vlan}` === device)
+        return String(s.vlan);
+    }
+    return "unknown";
+  }
+  function zoneOf(segment, firewall) {
+    for (const s of firewall)
+      if (s[".type"] === "zone" && asList(s.network).includes(segment))
+        return String(s.name ?? s[".name"]);
+    return "none";
+  }
+  function dnsProfileOf(segment, dhcp, clients) {
+    const dhcpSection = dhcp.find((s) => s[".type"] === "dhcp" && s.interface === segment);
+    if (!dhcpSection || typeof dhcpSection.instance !== "string")
+      return "unresolved";
+    const policy = clients.find((s) => s[".type"] === "dns_policy" && s.instance === dhcpSection.instance);
+    return policy ? policy[".name"] : "unresolved";
+  }
+  function reservationOf(mac, ip, dhcp) {
+    const m = normalizeMac(mac);
+    let known = false;
+    let match = false;
+    let taken = false;
+    for (const s of dhcp) {
+      if (s[".type"] !== "host")
+        continue;
+      const macs = asList(s.mac).map(normalizeMac);
+      const sameMac = macs.includes(m);
+      const sameIp = typeof s.ip === "string" && s.ip === ip;
+      if (sameMac) {
+        known = true;
+        if (sameIp)
+          match = true;
+      } else if (sameIp) {
+        taken = true;
+      }
+    }
+    if (match)
+      return "match";
+    if (known)
+      return "mismatch";
+    if (taken)
+      return "address-taken";
+    return "none";
+  }
+  function tagsOf(mac, clients) {
+    const m = normalizeMac(mac);
+    const tags = /* @__PURE__ */ new Set();
+    for (const s of clients) {
+      if (s[".type"] !== "client")
+        continue;
+      if (asList(s.mac).map(normalizeMac).includes(m))
+        asList(s.tag).forEach((t) => tags.add(t));
+    }
+    return [...tags].sort();
+  }
+  function buildRows(input) {
+    const segs = segments(input.network);
+    return input.leases.map((lease) => {
+      const hit = matchSegment(lease.ipaddr, segs);
+      return {
+        hostname: lease.hostname ?? "",
+        ip: lease.ipaddr,
+        mac: normalizeMac(lease.macaddr),
+        macType: classifyMac(lease.macaddr),
+        segment: hit.name,
+        vlan: hit.seg ? vlanOf(hit.seg.device, input.network) : "unknown",
+        zone: hit.seg ? zoneOf(hit.name, input.firewall) : "none",
+        dnsProfile: hit.seg ? dnsProfileOf(hit.name, input.dhcp, input.clients) : "unresolved",
+        reservation: reservationOf(lease.macaddr, lease.ipaddr, input.dhcp),
+        tags: tagsOf(lease.macaddr, input.clients),
+        expires: typeof lease.expires === "number" ? lease.expires : 0
+      };
+    });
+  }
+
+  // src/csv.ts
+  var DANGEROUS = /^[=+\-@\t\r]/;
+  function safeCell(value) {
+    const text = Array.isArray(value) ? value.join(" ") : String(value ?? "");
+    return DANGEROUS.test(text) ? `'${text}` : text;
+  }
+  function quote(text) {
+    return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+  }
+  function toCsv(header, rows) {
+    return [header, ...rows.map((r) => r.map(safeCell))].map((line) => line.map((c) => quote(String(c))).join(",")).join("\r\n") + "\r\n";
+  }
+
+  // src/dom.ts
+  function el(tag, attrs = {}, ...children) {
+    const node = document.createElement(tag);
+    for (const [name, value] of Object.entries(attrs)) {
+      if (typeof value === "function")
+        node.addEventListener(name, value);
+      else if (value === true)
+        node.setAttribute(name, "");
+      else if (value !== false)
+        node.setAttribute(name, value);
+    }
+    for (const child of children) {
+      if (child === null)
+        continue;
+      node.appendChild(typeof child === "string" ? document.createTextNode(child) : child);
+    }
+    return node;
+  }
+
+  // src/schema.ts
+  var SCHEMA_VERSION = "v1";
+  var COLUMNS = [
+    { key: "hostname", label: "Hostname", type: "text", visible: true, minWidth: 130 },
+    { key: "ip", label: "IPv4", type: "ip", visible: true, minWidth: 110 },
+    { key: "mac", label: "MAC address", type: "text", visible: true, minWidth: 150 },
+    {
+      key: "macType",
+      label: "MAC type",
+      type: "enum",
+      visible: true,
+      minWidth: 130,
+      labels: { local: "locally administered", global: "global", multicast: "multicast", unknown: "unknown" }
+    },
+    { key: "segment", label: "Segment", type: "enum", visible: true, minWidth: 100 },
+    { key: "vlan", label: "VLAN", type: "enum", visible: false, minWidth: 70 },
+    { key: "zone", label: "Firewall zone", type: "enum", visible: false, minWidth: 110 },
+    { key: "dnsProfile", label: "DNS profile", type: "enum", visible: false, minWidth: 110 },
+    {
+      key: "reservation",
+      label: "Reservation",
+      type: "enum",
+      visible: false,
+      minWidth: 130,
+      labels: {
+        none: "none",
+        match: "reserved",
+        mismatch: "reserved for another address",
+        "address-taken": "address reserved for another device"
+      }
+    },
+    { key: "tags", label: "Tags", type: "set", visible: true, minWidth: 140 },
+    { key: "expires", label: "Lease left", type: "duration", visible: true, minWidth: 90 }
+  ];
+  function labelOf(spec, value) {
+    return spec.labels?.[value] ?? value;
+  }
+  function duration(seconds) {
+    if (!(seconds > 0))
+      return "0 s";
+    const d = Math.floor(seconds / 86400);
+    const h = Math.floor(seconds % 86400 / 3600);
+    const m = Math.floor(seconds % 3600 / 60);
+    const s = Math.floor(seconds % 60);
+    if (d)
+      return `${d} d ${h} h`;
+    if (h)
+      return `${h} h ${m} min`;
+    if (m)
+      return `${m} min`;
+    return `${s} s`;
+  }
+  function ipSorter(a, b) {
+    return (ipToInt(String(a)) ?? -1) - (ipToInt(String(b)) ?? -1);
+  }
+  function exportValue(value) {
+    return safeCell(value);
+  }
+  function tabulatorColumns(specs = COLUMNS) {
+    return specs.map((spec) => {
+      const column = {
+        title: spec.label,
+        field: spec.key,
+        minWidth: spec.minWidth,
+        visible: spec.visible,
+        // Central CSV protection: text that a spreadsheet would run as a formula.
+        accessorDownload: exportValue
+      };
+      switch (spec.type) {
+        case "text":
+          column.formatter = "plaintext";
+          column.headerFilter = "input";
+          column.headerFilterPlaceholder = spec.label;
+          break;
+        case "ip":
+          column.sorter = ipSorter;
+          column.formatter = "plaintext";
+          column.headerFilter = "input";
+          column.headerFilterPlaceholder = spec.label;
+          break;
+        case "enum":
+          column.formatter = (cell) => el("span", {}, labelOf(spec, String(cell.getValue())));
+          break;
+        case "set":
+          column.sorter = (a, b) => String(a).localeCompare(String(b));
+          column.formatter = (cell) => {
+            const wrap = el("span", { class: "cl-tags" });
+            for (const tag of cell.getValue() ?? [])
+              wrap.appendChild(el("span", { class: "cl-tag" }, tag));
+            return wrap;
+          };
+          break;
+        case "duration":
+          column.sorter = "number";
+          column.formatter = (cell) => el("span", {}, duration(Number(cell.getValue())));
+          break;
+      }
+      return column;
+    });
+  }
+
+  // src/grid.ts
+  var STORE_KEY = `luci-app-clients:${SCHEMA_VERSION}:state`;
+  var GROUPS = ["none", "segment", "dnsProfile", "zone", "macType"];
+  function loadState() {
+    const state = { search: "", selected: {}, groupBy: "none" };
+    try {
+      const raw = JSON.parse(localStorage.getItem(STORE_KEY) ?? "null");
+      if (raw && typeof raw === "object" && GROUPS.includes(raw.groupBy))
+        state.groupBy = raw.groupBy;
+    } catch (e) {
+    }
+    return state;
+  }
+  function saveState(state) {
+    try {
+      localStorage.setItem(STORE_KEY, JSON.stringify({ groupBy: state.groupBy }));
+    } catch (e) {
+    }
+  }
+  var FILTERED = COLUMNS.filter((c) => c.type === "enum" || c.type === "set");
+  var ClientsGrid = class {
+    constructor(container) {
+      this.built = false;
+      this.rows = [];
+      this.state = loadState();
+      this.menus = /* @__PURE__ */ new Map();
+      /** Rows that pass search and filter menus (the column header boxes are applied by Tabulator). */
+      this.predicate = (row) => this.passes(row);
+      this.root = el("div", { class: "cl-root" });
+      this.root.appendChild(this.buildToolbar());
+      this.chips = el("div", { class: "cl-chips" });
+      this.root.appendChild(this.chips);
+      this.counters = el("div", { class: "cl-counters", role: "status" });
+      this.banner = el("div", { class: "cl-stale", hidden: true });
+      const holder = el("div", { class: "cl-grid" });
+      this.root.append(this.counters, this.banner, holder);
+      container.appendChild(this.root);
+      const openMenus = () => Array.from(this.root.querySelectorAll("details.cl-menu[open]"));
+      this.onDocClick = (ev) => {
+        for (const m of openMenus())
+          if (!m.contains(ev.target))
+            m.open = false;
+      };
+      this.onKey = (ev) => {
+        if (ev.key === "Escape")
+          for (const m of openMenus())
+            m.open = false;
+      };
+      this.root.addEventListener("toggle", (ev) => {
+        const t = ev.target;
+        if (t.open) {
+          for (const m of openMenus())
+            if (m !== t)
+              m.open = false;
+        }
+      }, true);
+      document.addEventListener("click", this.onDocClick);
+      document.addEventListener("keydown", this.onKey);
+      this.table = new Tabulator(holder, {
+        data: [],
+        layout: "fitColumns",
+        renderVertical: "basic",
+        movableColumns: true,
+        placeholder: "No clients",
+        columns: tabulatorColumns(),
+        initialSort: [{ column: "segment", dir: "asc" }, { column: "ip", dir: "asc" }],
+        persistence: { sort: true, columns: ["visible"] },
+        persistenceID: `clients-${SCHEMA_VERSION}`,
+        groupBy: this.state.groupBy === "none" ? false : this.state.groupBy,
+        // Group titles are text; the default builds a string that is read as HTML.
+        groupHeader: (value, count) => el("span", {}, `${value} (${count})`),
+        downloadConfig: { columnHeaders: true }
+      });
+      this.ready = new Promise((resolve) => {
+        this.table.on("tableBuilt", () => {
+          this.built = true;
+          if (this.columnMenu)
+            this.syncColumnBoxes(this.columnMenu);
+          this.table.setFilter(this.predicate);
+          this.table.replaceData(this.rows).then(() => {
+            this.table.redraw(true);
+            this.refreshCounters();
+          }).then(() => resolve());
+        });
+      });
+      this.table.on("dataFiltered", () => this.refreshCounters());
+      this.refreshMenus();
+      this.refreshChips();
+      this.refreshCounters();
+    }
+    // ---- data ----
+    /** New rows from the router. Filters, sorting and column choice stay as they are. */
+    update(rows) {
+      this.rows = rows;
+      this.setStale(null);
+      this.refreshMenus();
+      if (!this.built)
+        return this.ready;
+      return this.table.replaceData(rows).then(() => this.refreshCounters());
+    }
+    /** The router did not answer: keep the rows, say so. */
+    setStale(message) {
+      this.banner.textContent = message ?? "";
+      this.banner.hidden = message === null;
+    }
+    /** Same test, but a menu can leave out its own choice (to count what picking a value would show). */
+    passes(row, exceptMenu) {
+      const q = this.state.search.trim().toLowerCase();
+      if (q) {
+        const text = [
+          row.hostname,
+          row.ip,
+          row.mac,
+          row.macType,
+          row.segment,
+          row.vlan,
+          row.zone,
+          row.dnsProfile,
+          row.reservation,
+          ...row.tags
+        ].join(" ").toLowerCase();
+        if (!text.includes(q))
+          return false;
+      }
+      for (const spec of FILTERED) {
+        if (spec.key === exceptMenu)
+          continue;
+        const chosen = this.state.selected[spec.key];
+        if (!chosen || chosen.length === 0)
+          continue;
+        const value = row[spec.key];
+        const values = Array.isArray(value) ? value : [String(value)];
+        if (!values.some((v) => chosen.includes(v)))
+          return false;
+      }
+      return true;
+    }
+    applyFilters() {
+      saveState(this.state);
+      if (this.built)
+        this.table.refreshFilter();
+      this.refreshMenus();
+      this.refreshChips();
+      this.refreshCounters();
+    }
+    /** Every active search or filter choice, visible and removable with one click. */
+    refreshChips() {
+      const chips = [];
+      const chip = (text, remove) => chips.push(el("button", { type: "button", class: "cl-chip", title: "Remove this filter", click: remove }, `${text} \xD7`));
+      if (this.state.search.trim())
+        chip(`Search: ${this.state.search.trim()}`, () => {
+          this.state.search = "";
+          this.searchBox.value = "";
+          this.applyFilters();
+        });
+      for (const spec of FILTERED)
+        for (const v of this.state.selected[spec.key] ?? [])
+          chip(`${spec.label}: ${labelOf(spec, v)}`, () => {
+            this.state.selected[spec.key] = (this.state.selected[spec.key] ?? []).filter((x) => x !== v);
+            this.applyFilters();
+          });
+      this.chips.replaceChildren(...chips);
+      this.chips.hidden = chips.length === 0;
+    }
+    refreshCounters() {
+      const shown = this.built ? this.table.getDataCount("active") : 0;
+      const local = this.rows.filter((r) => r.macType === "local").length;
+      const untagged = this.rows.filter((r) => r.tags.length === 0).length;
+      this.counters.textContent = `${shown} of ${this.rows.length} shown \xB7 ${local} locally administered MAC \xB7 ${untagged} without tag`;
+    }
+    // ---- toolbar ----
+    buildToolbar() {
+      this.searchBox = el("input", {
+        type: "search",
+        class: "cbi-input-text cl-search",
+        placeholder: "Search all columns",
+        "aria-label": "Search all columns",
+        input: () => {
+          this.state.search = this.searchBox.value;
+          this.applyFilters();
+        }
+      });
+      this.searchBox.value = this.state.search;
+      const bar = el("div", { class: "cl-toolbar" }, this.searchBox);
+      for (const spec of FILTERED) {
+        const menu = el("details", { class: "cl-menu", "data-filter": spec.key });
+        this.menus.set(spec.key, menu);
+        bar.appendChild(menu);
+      }
+      bar.appendChild(this.buildGroupSelect());
+      bar.appendChild(this.buildColumnMenu());
+      bar.appendChild(el("button", { class: "cbi-button", type: "button", click: () => this.clearFilters() }, "Clear filters"));
+      bar.appendChild(el("button", { class: "cbi-button", type: "button", "data-export": "csv", click: () => this.table.download("csv", "clients.csv") }, "CSV"));
+      bar.appendChild(el("button", { class: "cbi-button", type: "button", "data-export": "json", click: () => this.exportJson() }, "JSON"));
+      return bar;
+    }
+    /** The rows that pass the filters, as they are (no spreadsheet protection: JSON is for programs). */
+    exportJson() {
+      const rows = this.table.getData("active");
+      this.table.download(
+        (_list, _options, setFileContents) => setFileContents(JSON.stringify(rows, null, 2), "application/json"),
+        "clients.json"
+      );
+    }
+    buildGroupSelect() {
+      const select = el("select", {
+        class: "cbi-input-select cl-group",
+        "aria-label": "Group by",
+        change: () => {
+          this.state.groupBy = select.value;
+          saveState(this.state);
+          if (this.built)
+            this.table.setGroupBy(this.state.groupBy === "none" ? false : this.state.groupBy);
+        }
+      });
+      for (const g of GROUPS) {
+        const spec = COLUMNS.find((c) => c.key === g);
+        const option = el("option", { value: g }, g === "none" ? "No grouping" : `Group by ${spec?.label ?? g}`);
+        select.appendChild(option);
+      }
+      select.value = this.state.groupBy;
+      return select;
+    }
+    buildColumnMenu() {
+      const menu = el("details", { class: "cl-menu cl-columns" }, el("summary", {}, "Columns"));
+      const list = el("div", { class: "cl-menu-body" });
+      for (const spec of COLUMNS) {
+        const box = el("input", { type: "checkbox", "data-column": spec.key });
+        box.checked = spec.visible;
+        box.addEventListener("change", () => {
+          if (!this.built)
+            return;
+          const column = this.table.getColumn(spec.key);
+          box.checked ? column.show() : column.hide();
+          this.table.redraw(true);
+        });
+        list.appendChild(el("label", {}, box, " ", spec.label));
+      }
+      menu.appendChild(list);
+      this.columnMenu = menu;
+      return menu;
+    }
+    syncColumnBoxes(menu) {
+      for (const box of Array.from(menu.querySelectorAll("input[data-column]"))) {
+        const column = this.table.getColumn(box.dataset.column);
+        if (column)
+          box.checked = column.isVisible();
+      }
+    }
+    /** Rebuild the options of every filter menu from the current rows; keep what is chosen. */
+    refreshMenus() {
+      for (const spec of FILTERED) {
+        const menu = this.menus.get(spec.key);
+        if (menu)
+          this.fillMenu(menu, spec);
+      }
+      if (this.built && this.columnMenu)
+        this.syncColumnBoxes(this.columnMenu);
+    }
+    fillMenu(menu, spec) {
+      const counts = /* @__PURE__ */ new Map();
+      for (const row of this.rows) {
+        const value = row[spec.key];
+        const fits = this.passes(row, spec.key) ? 1 : 0;
+        for (const v of Array.isArray(value) ? value : [String(value)])
+          counts.set(v, (counts.get(v) ?? 0) + fits);
+      }
+      const chosen = this.state.selected[spec.key] ?? [];
+      for (const v of chosen)
+        if (!counts.has(v))
+          counts.set(v, 0);
+      const values = [...counts.keys()].sort((a, b) => labelOf(spec, a).localeCompare(labelOf(spec, b)));
+      menu.classList.toggle("cl-on", chosen.length > 0);
+      const summary = el("summary", {}, chosen.length ? `${spec.label} (${chosen.length})` : spec.label);
+      const body = el("div", { class: "cl-menu-body" });
+      for (const v of values) {
+        const box = el("input", { type: "checkbox", "data-value": v });
+        box.checked = chosen.includes(v);
+        box.addEventListener("change", () => {
+          const now = new Set(this.state.selected[spec.key] ?? []);
+          box.checked ? now.add(v) : now.delete(v);
+          this.state.selected[spec.key] = [...now];
+          this.applyFilters();
+        });
+        body.appendChild(el("label", {}, box, ` ${labelOf(spec, v)} (${counts.get(v)})`));
+      }
+      if (values.length === 0)
+        body.appendChild(el("span", { class: "cl-empty" }, "no values yet"));
+      menu.replaceChildren(summary, body);
+    }
+    clearFilters() {
+      this.state.search = "";
+      this.state.selected = {};
+      this.searchBox.value = "";
+      if (this.built)
+        this.table.clearHeaderFilter();
+      this.applyFilters();
+    }
+    destroy() {
+      document.removeEventListener("click", this.onDocClick);
+      document.removeEventListener("keydown", this.onKey);
+      if (this.built)
+        this.table.destroy();
+      this.root.remove();
+    }
+  };
+  return __toCommonJS(index_exports);
+})();
+return baseclass.extend(__clientsCore);

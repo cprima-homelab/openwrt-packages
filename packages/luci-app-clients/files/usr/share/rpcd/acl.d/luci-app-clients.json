@@ -1,0 +1,12 @@
+{
+	"luci-app-clients": {
+		"description": "Show active DHCP leases with network segment, MAC type and tags (read only)",
+		"read": {
+			"ubus": {
+				"luci-rpc": ["getDHCPLeases"],
+				"uci": ["get"]
+			},
+			"uci": ["network", "dhcp", "firewall", "clients"]
+		}
+	}
+}
