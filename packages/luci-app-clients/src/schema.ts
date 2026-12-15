@@ -65,6 +65,22 @@ export function labelOf(spec: ColumnSpec, value: string): string {
 	return spec.labels?.[value] ?? value;
 }
 
+/** The text a cell shows (and Copy as writes) for a value of this column. */
+export function cellText(spec: ColumnSpec, value: unknown): string {
+	switch (spec.type) {
+	case 'enum':
+		return labelOf(spec, String(value));
+	case 'set':
+		return Array.isArray(value) ? value.map(v => labelOf(spec, String(v))).join(', ') : '';
+	case 'duration':
+		return duration(value as number | null);
+	case 'signal':
+		return typeof value === 'number' ? `${value} dBm` : '';
+	default:
+		return value === null || value === undefined ? '' : String(value);
+	}
+}
+
 export function duration(seconds: number | null): string {
 	if (seconds === null || seconds === undefined)
 		return '';
