@@ -20,6 +20,8 @@ export interface ColumnSpec {
 	/** For enum columns: raw value -> text shown. Unlisted values show as they are. */
 	labels?: Record<string, string>;
 	minWidth: number;
+	/** Let the badges of this column wrap to a second line instead of being cut off. */
+	wrap?: boolean;
 }
 
 export const COLUMNS: ColumnSpec[] = [
@@ -33,12 +35,12 @@ export const COLUMNS: ColumnSpec[] = [
 	},
 	{
 		// Known = the MAC has a host entry in /etc/config/dhcp. It is not a statement about network access.
-		key: 'admission', label: 'Admission', type: 'enum', visible: true, minWidth: 100,
+		key: 'admission', label: 'Inventory status', type: 'enum', visible: true, minWidth: 120,
 		labels: { known: 'known', unknown: 'unknown' }
 	},
 	{
 		// A neighbour entry only says the router has seen the device, not that it is connected now.
-		key: 'seenVia', label: 'Seen via', type: 'set', visible: true, minWidth: 140,
+		key: 'seenVia', label: 'Seen via', type: 'set', visible: true, minWidth: 210, wrap: true,
 		labels: { dhcp: 'DHCP', wifi: 'Wi-Fi', neighbour: 'neighbour' }
 	},
 	{ key: 'segment', label: 'Segment', type: 'enum', visible: true, minWidth: 100 },
@@ -103,6 +105,7 @@ export function tabulatorColumns(specs: ColumnSpec[] = COLUMNS): Record<string, 
 			field: spec.key,
 			minWidth: spec.minWidth,
 			visible: spec.visible,
+			cssClass: spec.wrap ? 'cl-wrap' : undefined,
 			// Central CSV protection: text that a spreadsheet would run as a formula.
 			accessorDownload: exportValue
 		};

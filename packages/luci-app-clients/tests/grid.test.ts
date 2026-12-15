@@ -149,7 +149,7 @@ test('filters across menus combine; search; clear', async () => {
 	assert.equal(shown(e), 0);
 	e.w.document.querySelectorAll('button').forEach((b: any) => { if (b.textContent === 'Clear filters') b.click(); });
 	assert.equal(shown(e), 3);
-	assert.match(e.w.document.querySelector('.cl-counters').textContent, /3 of 3 shown · 2 locally administered MAC · 3 without tag/);
+	assert.match(e.w.document.querySelector('.cl-counters').textContent, /3 of 3 shown · 1 of 1 distinct MAC · 2 locally administered MAC · 3 without tag/);
 });
 
 test('menu numbers count what the other filters leave (a hidden value shows 0)', async () => {
@@ -170,6 +170,29 @@ test('menu numbers count what the other filters leave (a hidden value shows 0)',
 	assert.equal(label('segment', 'iot'), 'iot (0)');       // no iot row has the ios tag
 	assert.equal(shown(e), 1);
 	assert.ok(options(e, 'tags').includes('tasmota'));     // still listed, so it can be chosen
+});
+
+test('distinct MAC counter: one device in two segments is two rows but one MAC', async () => {
+	const e = await env([
+		row({ ip: '10.0.0.1', mac: 'aa:bb:cc:00:00:01', segment: 'home' }),
+		row({ ip: '10.0.1.1', mac: 'aa:bb:cc:00:00:01', segment: 'iot' }),
+		row({ ip: '10.0.0.2', mac: 'aa:bb:cc:00:00:02', segment: 'home' })
+	]);
+	const text = () => e.w.document.querySelector('.cl-counters').textContent;
+	assert.match(text(), /3 of 3 shown · 2 of 2 distinct MAC/);
+	pick(e, 'segment', 'iot');
+	await new Promise(r => setTimeout(r, 0));
+	assert.match(text(), /1 of 3 shown · 1 of 2 distinct MAC/);
+});
+
+test('column labels: Inventory status replaces Admission; Seen via is wide and wraps', async () => {
+	const e = await env([ row() ]);
+	const titles = Array.from(e.w.document.querySelectorAll('.tabulator-col-title')).map((x: any) => x.textContent);
+	assert.ok(titles.includes('Inventory status'));
+	assert.ok(!titles.includes('Admission'));
+	const seen = e.Core.COLUMNS.find((c: any) => c.key === 'seenVia');
+	assert.ok(seen.minWidth >= 200 && seen.wrap === true);
+	assert.ok(e.w.document.querySelector('[tabulator-field="seenVia"].cl-wrap'));
 });
 
 test('Wi-Fi and neighbour rows: badges, filter, blanks, units, counter', async () => {

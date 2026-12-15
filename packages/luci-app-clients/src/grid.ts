@@ -195,11 +195,14 @@ export class ClientsGrid {
 	}
 
 	private refreshCounters(): void {
-		const shown = this.built ? this.table.getDataCount('active') : 0;
+		const active: Row[] = this.built ? this.table.getData('active') : [];
+		const shown = active.length;
+		const macs = new Set(this.rows.map(r => r.mac)).size;
+		const shownMacs = new Set(active.map(r => r.mac)).size;
 		const local = this.rows.filter(r => r.macType === 'local').length;
 		const untagged = this.rows.filter(r => r.tags.length === 0).length;
 		const unknown = this.rows.filter(r => r.admission === 'unknown').length;
-		this.counters.textContent = `${shown} of ${this.rows.length} shown · ${local} locally administered MAC · ${untagged} without tag · ${unknown} unknown`;
+		this.counters.textContent = `${shown} of ${this.rows.length} shown · ${shownMacs} of ${macs} distinct MAC · ${local} locally administered MAC · ${untagged} without tag · ${unknown} unknown`;
 	}
 
 	// ---- toolbar ----

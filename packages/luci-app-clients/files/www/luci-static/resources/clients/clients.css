@@ -204,6 +204,11 @@
 	border-top-color: currentColor;
 }
 
+.cl-root .tabulator-row .tabulator-cell.cl-wrap {
+	white-space: normal;
+	overflow: visible;
+}
+
 .cl-tag {
 	display: inline-block;
 	margin: 0 .25em .15em 0;

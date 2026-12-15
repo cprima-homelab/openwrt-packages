@@ -335,10 +335,10 @@ var __clientsCore = (() => {
     {
       // Known = the MAC has a host entry in /etc/config/dhcp. It is not a statement about network access.
       key: "admission",
-      label: "Admission",
+      label: "Inventory status",
       type: "enum",
       visible: true,
-      minWidth: 100,
+      minWidth: 120,
       labels: { known: "known", unknown: "unknown" }
     },
     {
@@ -347,7 +347,8 @@ var __clientsCore = (() => {
       label: "Seen via",
       type: "set",
       visible: true,
-      minWidth: 140,
+      minWidth: 210,
+      wrap: true,
       labels: { dhcp: "DHCP", wifi: "Wi-Fi", neighbour: "neighbour" }
     },
     { key: "segment", label: "Segment", type: "enum", visible: true, minWidth: 100 },
@@ -406,6 +407,7 @@ var __clientsCore = (() => {
         field: spec.key,
         minWidth: spec.minWidth,
         visible: spec.visible,
+        cssClass: spec.wrap ? "cl-wrap" : void 0,
         // Central CSV protection: text that a spreadsheet would run as a formula.
         accessorDownload: exportValue
       };
@@ -623,11 +625,14 @@ var __clientsCore = (() => {
       this.chips.hidden = chips.length === 0;
     }
     refreshCounters() {
-      const shown = this.built ? this.table.getDataCount("active") : 0;
+      const active = this.built ? this.table.getData("active") : [];
+      const shown = active.length;
+      const macs = new Set(this.rows.map((r) => r.mac)).size;
+      const shownMacs = new Set(active.map((r) => r.mac)).size;
       const local = this.rows.filter((r) => r.macType === "local").length;
       const untagged = this.rows.filter((r) => r.tags.length === 0).length;
       const unknown = this.rows.filter((r) => r.admission === "unknown").length;
-      this.counters.textContent = `${shown} of ${this.rows.length} shown \xB7 ${local} locally administered MAC \xB7 ${untagged} without tag \xB7 ${unknown} unknown`;
+      this.counters.textContent = `${shown} of ${this.rows.length} shown \xB7 ${shownMacs} of ${macs} distinct MAC \xB7 ${local} locally administered MAC \xB7 ${untagged} without tag \xB7 ${unknown} unknown`;
     }
     // ---- toolbar ----
     buildToolbar() {
