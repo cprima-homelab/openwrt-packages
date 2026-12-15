@@ -1,7 +1,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-clients
-PKG_VERSION:=0.0.1
+PKG_VERSION:=0.0.2
 PKG_RELEASE:=1
 
 PKG_LICENSE:=Apache-2.0
@@ -21,11 +21,6 @@ define Package/luci-app-clients/description
   Status > Clients: active DHCP leases from all name service instances, joined with
   network segment, VLAN, firewall zone, DNS profile, MAC type (locally administered
   or not), reservation state and tags. Sort, filter, group, export. Read only.
-endef
-
-# Tags live in /etc/config/clients (written by Salt); keep it on upgrade.
-define Package/luci-app-clients/conffiles
-/etc/config/clients
 endef
 
 define Build/Compile
@@ -50,16 +45,15 @@ define Package/luci-app-clients/install
 	$(INSTALL_DATA) ./files/www/luci-static/resources/clients/clients.css \
 		$(1)/www/luci-static/resources/clients/clients.css
 
-	$(INSTALL_DIR) $(1)/etc/config
-	$(INSTALL_CONF) ./files/etc/config/clients $(1)/etc/config/clients
 endef
 
 define Package/luci-app-clients/postinst
 #!/bin/sh
 [ -n "$${IPKG_INSTROOT}" ] && exit 0
-# No rpcd reload here: Salt installs through rpcd and would lose the answer.
-# New permissions apply at the next login.
+# rpcd re-reads its permission files, so the menu entry appears right away.
+# Already open logins get the new permission at their next login.
 rm -f /tmp/luci-indexcache*
+killall -HUP rpcd 2>/dev/null
 exit 0
 endef
 

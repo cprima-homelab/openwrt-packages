@@ -24,7 +24,6 @@ export interface Inputs {
 	network: Section[];
 	dhcp: Section[];
 	firewall: Section[];
-	clients: Section[];
 }
 
 export interface Row {
@@ -172,16 +171,19 @@ export function zoneOf(segment: string, firewall: Section[]): string {
 }
 
 /**
- * Policy name of the name service instance that serves a segment. The mapping
- * comes from the "dns_policy" sections Salt writes into /etc/config/clients;
- * an instance without an entry is "unresolved", never a guess.
+ * DNS profile of a segment: the name of the name service instance (dnsmasq
+ * section) that serves it, taken from /etc/config/dhcp. The original instance
+ * has no name of its own (anonymous section); it is the unfiltered one.
+ * A segment whose instance cannot be found is "unresolved", never a guess.
  */
-export function dnsProfileOf(segment: string, dhcp: Section[], clients: Section[]): string {
+export function dnsProfileOf(segment: string, dhcp: Section[]): string {
 	const dhcpSection = dhcp.find(s => s['.type'] === 'dhcp' && s.interface === segment);
 	if (!dhcpSection || typeof dhcpSection.instance !== 'string')
 		return 'unresolved';
-	const policy = clients.find(s => s['.type'] === 'dns_policy' && s.instance === dhcpSection.instance);
-	return policy ? policy['.name'] : 'unresolved';
+	const instance = dhcp.find(s => s['.type'] === 'dnsmasq' && s['.name'] === dhcpSection.instance);
+	if (!instance)
+		return 'unresolved';
+	return instance['.anonymous'] === true ? 'unfiltered' : instance['.name'];
 }
 
 export function reservationOf(mac: string, ip: string, dhcp: Section[]): ReservationState {
@@ -194,6 +196,9 @@ export function reservationOf(mac: string, ip: string, dhcp: Section[]): Reserva
 			continue;
 		const macs = asList(s.mac).map(normalizeMac);
 		const sameMac = macs.includes(m);
+		// A host entry without an address only names or tags the device; it reserves nothing.
+		if (typeof s.ip !== 'string' || s.ip === '')
+			continue;
 		const sameIp = typeof s.ip === 'string' && s.ip === ip;
 		if (sameMac) {
 			known = true;
@@ -212,11 +217,16 @@ export function reservationOf(mac: string, ip: string, dhcp: Section[]): Reserva
 	return 'none';
 }
 
-export function tagsOf(mac: string, clients: Section[]): string[] {
+/**
+ * Tags of a device: the "tag" option of the dhcp host entries with its MAC
+ * (/etc/config/dhcp, written by Salt, also what dnsmasq uses). dnsmasq takes
+ * several tags as one text separated by spaces; a list is accepted too.
+ */
+export function tagsOf(mac: string, dhcp: Section[]): string[] {
 	const m = normalizeMac(mac);
 	const tags = new Set<string>();
-	for (const s of clients) {
-		if (s['.type'] !== 'client')
+	for (const s of dhcp) {
+		if (s['.type'] !== 'host')
 			continue;
 		if (asList(s.mac).map(normalizeMac).includes(m))
 			asList(s.tag).forEach(t => tags.add(t));
@@ -236,9 +246,9 @@ export function buildRows(input: Inputs): Row[] {
 			segment: hit.name,
 			vlan: hit.seg ? vlanOf(hit.seg.device, input.network) : 'unknown',
 			zone: hit.seg ? zoneOf(hit.name, input.firewall) : 'none',
-			dnsProfile: hit.seg ? dnsProfileOf(hit.name, input.dhcp, input.clients) : 'unresolved',
+			dnsProfile: hit.seg ? dnsProfileOf(hit.name, input.dhcp) : 'unresolved',
 			reservation: reservationOf(lease.macaddr, lease.ipaddr, input.dhcp),
-			tags: tagsOf(lease.macaddr, input.clients),
+			tags: tagsOf(lease.macaddr, input.dhcp),
 			expires: typeof lease.expires === 'number' ? lease.expires : 0
 		};
 	});

@@ -9,7 +9,7 @@
 // table) is in clients/core.js, built from src/ and tested. This file only fetches
 // the data and connects it.
 
-var CONFIGS = [ 'network', 'dhcp', 'firewall', 'clients' ];
+var CONFIGS = [ 'network', 'dhcp', 'firewall' ];
 var ASSETS = L.resource('vendor/tabulator/tabulator.min.js').replace(/tabulator\.min\.js$/, '');
 var OWN = L.resource('clients/clients.css');
 
@@ -40,7 +40,7 @@ function sections(config) {
 	try {
 		return uci.sections(config);
 	} catch (e) {
-		// A settings file that does not exist yet (e.g. "clients") is an empty one.
+		// A settings file that does not exist is an empty one.
 		return [];
 	}
 }
@@ -54,8 +54,7 @@ function collect() {
 			leases: result[0],
 			network: sections('network'),
 			dhcp: sections('dhcp'),
-			firewall: sections('firewall'),
-			clients: sections('clients')
+			firewall: sections('firewall')
 		});
 	});
 }
@@ -96,7 +95,7 @@ return view.extend({
 		return E([
 			E('h2', {}, [ _('Clients') ]),
 			E('div', { 'class': 'cbi-map-descr' }, [
-				_('Active DHCP leases together with network segment, MAC type and tags. Tags are set in /etc/config/clients.')
+				_('Active DHCP leases together with network segment, MAC type and tags. Tags come from the host entries in /etc/config/dhcp.')
 			]),
 			mount
 		]);

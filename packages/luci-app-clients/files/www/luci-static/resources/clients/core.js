@@ -143,12 +143,14 @@ var __clientsCore = (() => {
         return String(s.name ?? s[".name"]);
     return "none";
   }
-  function dnsProfileOf(segment, dhcp, clients) {
+  function dnsProfileOf(segment, dhcp) {
     const dhcpSection = dhcp.find((s) => s[".type"] === "dhcp" && s.interface === segment);
     if (!dhcpSection || typeof dhcpSection.instance !== "string")
       return "unresolved";
-    const policy = clients.find((s) => s[".type"] === "dns_policy" && s.instance === dhcpSection.instance);
-    return policy ? policy[".name"] : "unresolved";
+    const instance = dhcp.find((s) => s[".type"] === "dnsmasq" && s[".name"] === dhcpSection.instance);
+    if (!instance)
+      return "unresolved";
+    return instance[".anonymous"] === true ? "unfiltered" : instance[".name"];
   }
   function reservationOf(mac, ip, dhcp) {
     const m = normalizeMac(mac);
@@ -160,6 +162,8 @@ var __clientsCore = (() => {
         continue;
       const macs = asList(s.mac).map(normalizeMac);
       const sameMac = macs.includes(m);
+      if (typeof s.ip !== "string" || s.ip === "")
+        continue;
       const sameIp = typeof s.ip === "string" && s.ip === ip;
       if (sameMac) {
         known = true;
@@ -177,11 +181,11 @@ var __clientsCore = (() => {
       return "address-taken";
     return "none";
   }
-  function tagsOf(mac, clients) {
+  function tagsOf(mac, dhcp) {
     const m = normalizeMac(mac);
     const tags = /* @__PURE__ */ new Set();
-    for (const s of clients) {
-      if (s[".type"] !== "client")
+    for (const s of dhcp) {
+      if (s[".type"] !== "host")
         continue;
       if (asList(s.mac).map(normalizeMac).includes(m))
         asList(s.tag).forEach((t) => tags.add(t));
@@ -200,9 +204,9 @@ var __clientsCore = (() => {
         segment: hit.name,
         vlan: hit.seg ? vlanOf(hit.seg.device, input.network) : "unknown",
         zone: hit.seg ? zoneOf(hit.name, input.firewall) : "none",
-        dnsProfile: hit.seg ? dnsProfileOf(hit.name, input.dhcp, input.clients) : "unresolved",
+        dnsProfile: hit.seg ? dnsProfileOf(hit.name, input.dhcp) : "unresolved",
         reservation: reservationOf(lease.macaddr, lease.ipaddr, input.dhcp),
-        tags: tagsOf(lease.macaddr, input.clients),
+        tags: tagsOf(lease.macaddr, input.dhcp),
         expires: typeof lease.expires === "number" ? lease.expires : 0
       };
     });

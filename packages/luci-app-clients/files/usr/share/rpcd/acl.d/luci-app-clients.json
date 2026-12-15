@@ -6,7 +6,7 @@
 				"luci-rpc": ["getDHCPLeases"],
 				"uci": ["get"]
 			},
-			"uci": ["network", "dhcp", "firewall", "clients"]
+			"uci": ["network", "dhcp", "firewall"]
 		}
 	}
 }

@@ -44,22 +44,24 @@ test('vlan comes from bridge-vlan, not from the device name', () => {
 	assert.equal(vlanOf('br-lan.55', network), 'unknown');
 });
 
-test('dns profile: unmapped instance is unresolved', () => {
+test('dns profile: from the dnsmasq instance a segment uses', () => {
+	const anon = { ...sec('dnsmasq', 'cfgAAAAAA', {}), '.anonymous': true };
 	const dhcp = [
+		anon,
+		sec('dnsmasq', 'aggressive', {}),
 		sec('dhcp', 'home', { interface: 'home', instance: 'cfgAAAAAA' }),
 		sec('dhcp', 'iot', { interface: 'iot', instance: 'aggressive' }),
-		sec('dhcp', 'bare', { interface: 'bare' })
+		sec('dhcp', 'bare', { interface: 'bare' }),
+		sec('dhcp', 'ghost', { interface: 'ghost', instance: 'gone' })
 	];
-	const clients = [
-		sec('dns_policy', 'unfiltered', { instance: 'cfgAAAAAA' }),
-		sec('dns_policy', 'aggressive', { instance: 'aggressive' })
-	];
-	assert.equal(dnsProfileOf('home', dhcp, clients), 'unfiltered');
-	assert.equal(dnsProfileOf('iot', dhcp, clients), 'aggressive');
-	assert.equal(dnsProfileOf('bare', dhcp, clients), 'unresolved');
-	assert.equal(dnsProfileOf('none', dhcp, clients), 'unresolved');
-	// the anonymous id changed after a rebuild and Salt has not written the new one yet
-	assert.equal(dnsProfileOf('home', [ sec('dhcp', 'home', { interface: 'home', instance: 'cfgBBBBBB' }) ], clients), 'unresolved');
+	assert.equal(dnsProfileOf('home', dhcp), 'unfiltered');   // the anonymous original, whatever its id
+	assert.equal(dnsProfileOf('iot', dhcp), 'aggressive');
+	assert.equal(dnsProfileOf('bare', dhcp), 'unresolved');   // no instance named
+	assert.equal(dnsProfileOf('none', dhcp), 'unresolved');   // no such segment
+	assert.equal(dnsProfileOf('ghost', dhcp), 'unresolved');  // instance does not exist
+	// the anonymous id changes after a rebuild: nothing else to keep in step
+	const rebuilt = [ { ...sec('dnsmasq', 'cfgBBBBBB', {}), '.anonymous': true }, sec('dhcp', 'home', { interface: 'home', instance: 'cfgBBBBBB' }) ];
+	assert.equal(dnsProfileOf('home', rebuilt), 'unfiltered');
 });
 
 test('reservation states', () => {
@@ -72,28 +74,40 @@ test('reservation states', () => {
 	assert.equal(reservationOf('aa:bb:cc:00:00:03', '10.0.0.6', dhcp), 'match');
 	assert.equal(reservationOf('de:ad:be:ef:00:01', '10.0.0.5', dhcp), 'address-taken');
 	assert.equal(reservationOf('de:ad:be:ef:00:01', '10.0.0.77', dhcp), 'none');
+	// a host entry without an address (name or tags only) is not a reservation
+	const nameOnly = [ sec('host', 'n', { mac: 'cc:cc:cc:00:00:01', tag: 'android' }) ];
+	assert.equal(reservationOf('cc:cc:cc:00:00:01', '10.0.0.50', nameOnly), 'none');
 });
 
-test('tags: several tags, several macs, case-insensitive', () => {
-	const clients = [
-		sec('client', 'tablet', { mac: [ '0E:88:F7:4D:29:5F', '0e:88:f7:4d:29:60' ], tag: [ 'ios', 'tablet', 'mobile' ] })
+test('tags: from dhcp host entries; text or list, several macs, case-insensitive, no address needed', () => {
+	const dhcp = [
+		sec('host', 'tablet', { mac: [ '0E:88:F7:4D:29:5F', '0e:88:f7:4d:29:60' ], tag: 'ios  tablet mobile' }),
+		sec('host', 'other', { mac: '0e:88:f7:4d:29:5f', tag: [ 'extra' ] }),     // second entry, same device
+		sec('host', 'noip', { mac: 'aa:aa:aa:aa:aa:aa', tag: 'android' }),        // tagged without a fixed address
+		sec('host', 'plain', { mac: 'bb:bb:bb:bb:bb:bb', ip: '10.0.0.9' }),       // reservation without tags
+		sec('dhcp', 'x', { mac: '00:00:00:00:00:00', tag: 'wrongtype' })          // not a host entry
 	];
-	assert.deepEqual(tagsOf('0e:88:f7:4d:29:5f', clients), [ 'ios', 'mobile', 'tablet' ]);
-	assert.deepEqual(tagsOf('0e:88:f7:4d:29:60', clients), [ 'ios', 'mobile', 'tablet' ]);
-	assert.deepEqual(tagsOf('00:00:00:00:00:00', clients), []);
+	assert.deepEqual(tagsOf('0e:88:f7:4d:29:5f', dhcp), [ 'extra', 'ios', 'mobile', 'tablet' ]);
+	assert.deepEqual(tagsOf('0e:88:f7:4d:29:60', dhcp), [ 'ios', 'mobile', 'tablet' ]);
+	assert.deepEqual(tagsOf('AA:AA:AA:AA:AA:AA', dhcp), [ 'android' ]);
+	assert.deepEqual(tagsOf('bb:bb:bb:bb:bb:bb', dhcp), []);
+	assert.deepEqual(tagsOf('00:00:00:00:00:00', dhcp), []);
 });
 
 test('rows: empty lease list is a valid empty table', () => {
-	assert.deepEqual(buildRows({ leases: [], network, dhcp: [], firewall: [], clients: [] }), []);
+	assert.deepEqual(buildRows({ leases: [], network, dhcp: [], firewall: [] }), []);
 });
 
 test('rows: one lease end to end', () => {
 	const rows = buildRows({
 		leases: [ { hostname: 'tablet', macaddr: '0E:88:F7:4D:29:5F', ipaddr: '10.38.127.108', expires: 60 } ],
 		network,
-		dhcp: [ sec('dhcp', 'home', { interface: 'home', instance: 'moderate' }) ],
-		firewall: [ sec('zone', 'z1', { name: 'home', network: [ 'home' ] }) ],
-		clients: [ sec('dns_policy', 'moderate', { instance: 'moderate' }), sec('client', 't', { mac: '0e:88:f7:4d:29:5f', tag: 'ios' }) ]
+		dhcp: [
+			sec('dnsmasq', 'moderate', {}),
+			sec('dhcp', 'home', { interface: 'home', instance: 'moderate' }),
+			sec('host', 't', { mac: '0e:88:f7:4d:29:5f', tag: 'ios' })
+		],
+		firewall: [ sec('zone', 'z1', { name: 'home', network: [ 'home' ] }) ]
 	});
 	assert.equal(rows.length, 1);
 	assert.deepEqual(rows[0], {

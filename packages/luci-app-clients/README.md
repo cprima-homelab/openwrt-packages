@@ -3,7 +3,7 @@
 LuCI page *Status > Clients*. Read only. Uses `luci-lib-tabulator` for the table.
 
 On the router: `files/` only (menu entry, read permissions, `view/clients.js`,
-`clients/core.js`, `clients/clients.css`, empty `/etc/config/clients`). No Node.js there.
+`clients/core.js`, `clients/clients.css`). No Node.js there. No settings file of its own.
 
 ## Source and build (on the PC)
 
@@ -24,7 +24,9 @@ On the router: `files/` only (menu entry, read permissions, `view/clients.js`,
 
 ## Data it reads (all read only)
 
-`luci-rpc getDHCPLeases`, UCI `network`, `dhcp`, `firewall`, `clients`.
+`luci-rpc getDHCPLeases`, UCI `network`, `dhcp`, `firewall`.
 
-`/etc/config/clients` is written by Salt: `config client` (`list mac`, `list tag`) and
-`config dns_policy '<name>'` (`option instance '<dnsmasq section id>'`).
+Tags: the `tag` option of the `host` entries in `/etc/config/dhcp` (what Salt writes for
+dnsmasq; several tags are one text separated by spaces). A host entry needs no fixed
+address to carry tags. DNS profile: the dnsmasq instance a segment uses; the original
+(unnamed) one is shown as `unfiltered`.
