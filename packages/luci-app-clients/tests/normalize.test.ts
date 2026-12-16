@@ -44,24 +44,26 @@ test('vlan comes from bridge-vlan, not from the device name', () => {
 	assert.equal(vlanOf('br-lan.55', network), 'unknown');
 });
 
-test('dns profile: from the dnsmasq instance a segment uses', () => {
-	const anon = { ...sec('dnsmasq', 'cfgAAAAAA', {}), '.anonymous': true };
+test('dns profile: from the instance that listens on the segment\'s device', () => {
+	const anon = { ...sec('dnsmasq', 'cfgAAAAAA', { interface: [ 'br-lan.127', 'br-lan.42' ] }), '.anonymous': true };
 	const dhcp = [
 		anon,
-		sec('dnsmasq', 'aggressive', {}),
-		sec('dhcp', 'home', { interface: 'home', instance: 'cfgAAAAAA' }),
-		sec('dhcp', 'iot', { interface: 'iot', instance: 'aggressive' }),
-		sec('dhcp', 'bare', { interface: 'bare' }),
-		sec('dhcp', 'ghost', { interface: 'ghost', instance: 'gone' })
+		sec('dnsmasq', 'aggressive', { interface: 'br-lan.51' }),
+		sec('dnsmasq', 'central', { port: '5353', interface: [ 'br-lan.127', 'br-lan.42', 'br-lan.51', 'br-lan.200' ] }),
+		sec('dhcp', 'home', { interface: 'home', instance: 'central' })
 	];
-	assert.equal(dnsProfileOf('home', dhcp), 'unfiltered');   // the anonymous original, whatever its id
-	assert.equal(dnsProfileOf('iot', dhcp), 'aggressive');
-	assert.equal(dnsProfileOf('bare', dhcp), 'unresolved');   // no instance named
-	assert.equal(dnsProfileOf('none', dhcp), 'unresolved');   // no such segment
-	assert.equal(dnsProfileOf('ghost', dhcp), 'unresolved');  // instance does not exist
+	assert.equal(dnsProfileOf('br-lan.127', dhcp), 'unfiltered');   // the anonymous original, whatever its id
+	assert.equal(dnsProfileOf('br-lan.51', dhcp), 'aggressive');
+	assert.equal(dnsProfileOf('br-lan.200', dhcp), 'unresolved');   // only the central instance lists it: it answers no client
+	assert.equal(dnsProfileOf('', dhcp), 'unresolved');             // no such segment
+	// the same device on two answering instances is reported, not guessed
+	const twice = [ ...dhcp, sec('dnsmasq', 'moderate', { interface: 'br-lan.51' }) ];
+	assert.equal(dnsProfileOf('br-lan.51', twice), 'ambiguous');
 	// the anonymous id changes after a rebuild: nothing else to keep in step
-	const rebuilt = [ { ...sec('dnsmasq', 'cfgBBBBBB', {}), '.anonymous': true }, sec('dhcp', 'home', { interface: 'home', instance: 'cfgBBBBBB' }) ];
-	assert.equal(dnsProfileOf('home', rebuilt), 'unfiltered');
+	const rebuilt = [ { ...sec('dnsmasq', 'cfgBBBBBB', { interface: 'br-lan.127' }), '.anonymous': true } ];
+	assert.equal(dnsProfileOf('br-lan.127', rebuilt), 'unfiltered');
+	// port 53 written out is the same as no port
+	assert.equal(dnsProfileOf('br-lan.9', [ sec('dnsmasq', 'moderate', { port: '53', interface: 'br-lan.9' }) ]), 'moderate');
 });
 
 test('reservation states', () => {
@@ -103,8 +105,8 @@ test('rows: one lease end to end', () => {
 		leases: [ { hostname: 'tablet', macaddr: '0E:88:F7:4D:29:5F', ipaddr: '10.38.127.108', expires: 60 } ],
 		network,
 		dhcp: [
-			sec('dnsmasq', 'moderate', {}),
-			sec('dhcp', 'home', { interface: 'home', instance: 'moderate' }),
+			sec('dnsmasq', 'moderate', { interface: 'br-lan.127' }), sec('dnsmasq', 'central', { port: '5353', interface: 'br-lan.127' }),
+			sec('dhcp', 'home', { interface: 'home', instance: 'central' }),
 			sec('host', 't', { mac: '0e:88:f7:4d:29:5f', tag: 'ios' })
 		],
 		firewall: [ sec('zone', 'z1', { name: 'home', network: [ 'home' ] }) ]

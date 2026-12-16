@@ -213,19 +213,25 @@ export function zoneOf(segment: string, firewall: Section[]): string {
 }
 
 /**
- * DNS profile of a segment: the name of the name service instance (dnsmasq
- * section) that serves it, taken from /etc/config/dhcp. The original instance
- * has no name of its own (anonymous section); it is the unfiltered one.
- * A segment whose instance cannot be found is "unresolved", never a guess.
+ * DNS profile of a segment: the name service (dnsmasq) instance that answers the
+ * segment's clients' DNS queries, read from what each instance listens on (its
+ * "interface" list holds network devices), not from the instance that hands out
+ * addresses. An instance on a port other than 53 (the central address handout)
+ * answers no client and is skipped. The original instance has no name of its
+ * own (anonymous section); it is the unfiltered one. Nothing found: "unresolved";
+ * two instances: "ambiguous". Never a guess.
  */
-export function dnsProfileOf(segment: string, dhcp: Section[]): string {
-	const dhcpSection = dhcp.find(s => s['.type'] === 'dhcp' && s.interface === segment);
-	if (!dhcpSection || typeof dhcpSection.instance !== 'string')
+export function dnsProfileOf(device: string, dhcp: Section[]): string {
+	if (!device)
 		return 'unresolved';
-	const instance = dhcp.find(s => s['.type'] === 'dnsmasq' && s['.name'] === dhcpSection.instance);
-	if (!instance)
+	const serving = dhcp.filter(s => s['.type'] === 'dnsmasq'
+		&& (s.port === undefined || String(s.port) === '53')
+		&& asList(s.interface).includes(device));
+	if (serving.length === 0)
 		return 'unresolved';
-	return instance['.anonymous'] === true ? 'unfiltered' : instance['.name'];
+	if (serving.length > 1)
+		return 'ambiguous';
+	return serving[0]['.anonymous'] === true ? 'unfiltered' : serving[0]['.name'];
 }
 
 export function reservationOf(mac: string, ip: string, dhcp: Section[]): ReservationState {
@@ -389,7 +395,7 @@ export function buildRows(input: Inputs): Row[] {
 			segment: o.segment,
 			vlan: seg ? vlanOf(seg.device, input.network) : 'unknown',
 			zone: seg ? zoneOf(o.segment, input.firewall) : 'none',
-			dnsProfile: seg ? dnsProfileOf(o.segment, input.dhcp) : 'unresolved',
+			dnsProfile: seg ? dnsProfileOf(seg.device, input.dhcp) : 'unresolved',
 			reservation: o.ip ? reservationOf(o.mac, o.ip, input.dhcp) : 'none',
 			tags: tagsOf(o.mac, input.dhcp),
 			ssid: o.ssid,
