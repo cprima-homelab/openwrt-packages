@@ -9,6 +9,7 @@ import type { Row } from './normalize.ts';
 import { COLUMNS, SCHEMA_VERSION, labelOf, tabulatorColumns, type ColumnSpec } from './schema.ts';
 import { COPY_LABELS, copyText, toAgentText, toJson, toMarkdown, type CopyKind } from './copy.ts';
 import { el } from './dom.ts';
+import { ANON_HOST, Anonymizer } from './anonymize.ts';
 
 declare const Tabulator: any;
 
@@ -55,6 +56,11 @@ export class ClientsGrid {
 	private onKey!: (ev: KeyboardEvent) => void;
 	private banner!: HTMLElement;
 	private copyStatus!: HTMLElement;
+	/** The rows as the router gave them; this.rows is what is shown (made-up values while anonymized). */
+	private rawRows: Row[] = [];
+	private anon: Anonymizer | null = null;
+	private anonButton!: HTMLElement;
+	private anonNote!: HTMLElement;
 	private copyTimer?: ReturnType<typeof setTimeout>;
 	private menus = new Map<string, HTMLElement>();
 
@@ -63,6 +69,9 @@ export class ClientsGrid {
 		this.root.appendChild(this.buildToolbar());
 		this.chips = el('div', { class: 'cl-chips' });
 		this.root.appendChild(this.chips);
+		this.anonNote = el('div', { class: 'cl-anon-note', role: 'status', hidden: true },
+			'Anonymized view: hostnames, IP addresses and MAC addresses are made up (example values from textbooks and standards). Copy and export use them too.');
+		this.root.appendChild(this.anonNote);
 		this.counters = el('div', { class: 'cl-counters', role: 'status' });
 		this.banner = el('div', { class: 'cl-stale', hidden: true });
 		const holder = el('div', { class: 'cl-grid' });
@@ -131,12 +140,13 @@ export class ClientsGrid {
 	 * notice: shown when some sources could not be read (the rest is still shown).
 	 */
 	update(rows: Row[], notice: string | null = null): Promise<void> {
-		this.rows = rows;
+		this.rawRows = rows;
+		this.rows = this.anon ? this.anon.apply(rows) : rows;
 		this.setStale(notice);
 		this.refreshMenus();
 		if (!this.built)
 			return this.ready;
-		return this.table.replaceData(rows).then(() => this.refreshCounters());
+		return this.table.replaceData(this.rows).then(() => this.refreshCounters());
 	}
 
 	/** The router did not answer: keep the rows, say so. */
@@ -229,9 +239,34 @@ export class ClientsGrid {
 		bar.appendChild(el('button', { class: 'cbi-button', type: 'button', click: () => this.clearFilters() }, 'Clear filters'));
 		this.copyStatus = el('span', { class: 'cl-copied', role: 'status' });
 		bar.append(this.buildCopyMenu(), this.copyStatus);
-		bar.appendChild(el('button', { class: 'cbi-button', type: 'button', 'data-export': 'csv', click: () => this.table.download('csv', 'clients.csv') }, 'CSV'));
+		this.anonButton = el('button', {
+			class: 'cbi-button cl-anon-btn', type: 'button', 'aria-pressed': 'false',
+			title: 'Replace hostnames, IP addresses and MAC addresses with example values',
+			click: () => this.toggleAnonymize()
+		}, 'Anonymize');
+		bar.appendChild(this.anonButton);
+		bar.appendChild(el('button', { class: 'cbi-button', type: 'button', 'data-export': 'csv', click: () => this.table.download('csv', this.fileName('csv')) }, 'CSV'));
 		bar.appendChild(el('button', { class: 'cbi-button', type: 'button', 'data-export': 'json', click: () => this.exportJson() }, 'JSON'));
 		return bar;
+	}
+
+	/** Anonymize on: show made-up hostnames, IPs and MACs. Off: the real ones again (the made-up mapping is forgotten). */
+	private toggleAnonymize(): void {
+		this.anon = this.anon ? null : new Anonymizer();
+		this.rows = this.anon ? this.anon.apply(this.rawRows) : this.rawRows;
+		this.anonButton.classList.toggle('cl-on', this.anon !== null);
+		this.anonButton.setAttribute('aria-pressed', this.anon ? 'true' : 'false');
+		this.anonNote.hidden = this.anon === null;
+		this.copyStatus.textContent = '';
+		this.refreshMenus();
+		if (this.built)
+			this.table.replaceData(this.rows).then(() => this.refreshCounters());
+		else
+			this.refreshCounters();
+	}
+
+	private fileName(ext: string): string {
+		return `clients${this.anon ? '-anonymized' : ''}.${ext}`;
 	}
 
 	/** "Copy as": what is shown right now (filters and sorting applied), as Markdown, JSON or text for a coding assistant. */
@@ -273,10 +308,10 @@ export class ClientsGrid {
 			: COLUMNS.filter(s => s.visible);
 		const text = kind === 'markdown' ? toMarkdown(rows, specs)
 			: kind === 'json' ? toJson(rows)
-			: toAgentText(rows, { host: window.location.hostname, when: new Date(), shown: rows.length, total: this.rows.length, filters: this.describeFilters() });
+			: toAgentText(rows, { host: this.anon ? ANON_HOST : window.location.hostname, when: new Date(), shown: rows.length, total: this.rows.length, filters: this.describeFilters() });
 		const ok = await copyText(text);
 		this.copyStatus.textContent = ok
-			? `Copied ${rows.length} ${rows.length === 1 ? 'row' : 'rows'} as ${COPY_LABELS[kind]}`
+			? `Copied ${rows.length} ${rows.length === 1 ? 'row' : 'rows'} as ${COPY_LABELS[kind]}${this.anon ? ' (anonymized)' : ''}`
 			: 'Could not copy: the browser refused clipboard access';
 		clearTimeout(this.copyTimer);
 		this.copyTimer = setTimeout(() => { this.copyStatus.textContent = ''; }, 5000);
@@ -288,7 +323,7 @@ export class ClientsGrid {
 		this.table.download(
 			(_list: unknown, _options: unknown, setFileContents: (c: string, mime: string) => void) =>
 				setFileContents(JSON.stringify(rows, null, 2), 'application/json'),
-			'clients.json');
+			this.fileName('json'));
 	}
 
 	private buildGroupSelect(): HTMLElement {

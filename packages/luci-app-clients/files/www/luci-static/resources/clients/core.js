@@ -24,6 +24,9 @@ var __clientsCore = (() => {
   // src/index.ts
   var index_exports = {};
   __export(index_exports, {
+    ANON_HOST: () => ANON_HOST,
+    Anonymizer: () => Anonymizer,
+    CAST: () => CAST,
     COLUMNS: () => COLUMNS,
     COPY_LABELS: () => COPY_LABELS,
     ClientsGrid: () => ClientsGrid,
@@ -545,6 +548,165 @@ ${fence}`;
     }
   }
 
+  // src/anonymize.ts
+  var CAST = [
+    "alice",
+    "bob",
+    "carol",
+    "dave",
+    "eve",
+    "frank",
+    "grace",
+    "heidi",
+    "ivan",
+    "judy",
+    "mallory",
+    "niaj",
+    "olivia",
+    "peggy",
+    "rupert",
+    "sybil",
+    "trent",
+    "victor",
+    "walter"
+  ];
+  var DOC_V4 = ["192.0.2", "198.51.100", "203.0.113"];
+  function seededRandom(seed) {
+    let a = seed >>> 0;
+    return () => {
+      a = a + 1831565813 >>> 0;
+      let t = a;
+      t = Math.imul(t ^ t >>> 15, t | 1);
+      t ^= t + Math.imul(t ^ t >>> 7, t | 61);
+      return ((t ^ t >>> 14) >>> 0) / 4294967296;
+    };
+  }
+  function freshSeed() {
+    const c = globalThis.crypto;
+    if (c?.getRandomValues)
+      return c.getRandomValues(new Uint32Array(1))[0];
+    return Math.floor(Math.random() * 4294967296);
+  }
+  var hex2 = (n) => n.toString(16).padStart(2, "0");
+  var Anonymizer = class {
+    constructor(seed = freshSeed()) {
+      this.names = /* @__PURE__ */ new Map();
+      this.usedNames = /* @__PURE__ */ new Set();
+      this.macs = /* @__PURE__ */ new Map();
+      this.usedMacs = /* @__PURE__ */ new Set();
+      this.v4 = /* @__PURE__ */ new Map();
+      this.v4Blocks = /* @__PURE__ */ new Map();
+      // segment (and overflow step) -> prefix "a.b.c"
+      this.v4Used = /* @__PURE__ */ new Map();
+      // prefix -> host numbers taken
+      this.v6 = /* @__PURE__ */ new Map();
+      this.v6Used = /* @__PURE__ */ new Set();
+      this.v6Segments = /* @__PURE__ */ new Map();
+      this.random = seededRandom(seed);
+    }
+    /** The rows with hostname, IPs and MAC replaced. Everything else is left as it is. */
+    apply(rows) {
+      return rows.map((row) => ({
+        ...row,
+        hostname: row.hostname ? this.hostname(row.hostname) : "",
+        ip: row.ip ? this.ipv4(row.ip, row.segment) : "",
+        ip6: row.ip6 ? row.ip6.split(" ").filter(Boolean).map((a) => this.ipv6(a, row.segment)).join(" ") : "",
+        mac: this.mac(row.mac, row.macType)
+      }));
+    }
+    pick(count, taken) {
+      let n = Math.floor(this.random() * count);
+      for (let i = 0; i < count; i++, n = (n + 1) % count)
+        if (!taken(n))
+          return n;
+      return -1;
+    }
+    hostname(real) {
+      const key = real.toLowerCase();
+      const known = this.names.get(key);
+      if (known)
+        return known;
+      let fake = "";
+      const free = CAST.filter((n) => !this.usedNames.has(n));
+      if (free.length)
+        fake = free[Math.floor(this.random() * free.length)];
+      else {
+        for (let round = 2; !fake; round++) {
+          const options = CAST.map((n) => `${n}-${round}`).filter((n) => !this.usedNames.has(n));
+          if (options.length)
+            fake = options[Math.floor(this.random() * options.length)];
+        }
+      }
+      this.usedNames.add(fake);
+      this.names.set(key, fake);
+      return fake;
+    }
+    mac(real, type) {
+      const key = real.toLowerCase();
+      const known = this.macs.get(key);
+      if (known)
+        return known;
+      const prefix = type === "multicast" ? "01:00:5e:90:10" : type === "local" ? "02:00:5e:00:53" : "00:00:5e:00:53";
+      let fake = "";
+      const n = this.pick(256, (x) => this.usedMacs.has(`${prefix}:${hex2(x)}`));
+      if (n >= 0)
+        fake = `${prefix}:${hex2(n)}`;
+      else {
+        for (let block = 84; !fake; block++) {
+          const p = `${prefix.slice(0, 11)}:${hex2(block)}`;
+          const m = this.pick(256, (x) => this.usedMacs.has(`${p}:${hex2(x)}`));
+          if (m >= 0)
+            fake = `${p}:${hex2(m)}`;
+        }
+      }
+      this.usedMacs.add(fake);
+      this.macs.set(key, fake);
+      return fake;
+    }
+    blockPrefix(step) {
+      return step < DOC_V4.length ? DOC_V4[step] : `198.${18 + (step - DOC_V4.length >> 8)}.${step - DOC_V4.length & 255}`;
+    }
+    ipv4(real, segment) {
+      const known = this.v4.get(real);
+      if (known)
+        return known;
+      for (let overflow = 0; ; overflow++) {
+        const key = `${segment}#${overflow}`;
+        let prefix = this.v4Blocks.get(key);
+        if (!prefix) {
+          prefix = this.blockPrefix(this.v4Blocks.size);
+          this.v4Blocks.set(key, prefix);
+        }
+        const used = this.v4Used.get(prefix) ?? /* @__PURE__ */ new Set();
+        this.v4Used.set(prefix, used);
+        const n = this.pick(254, (x) => used.has(x + 1));
+        if (n >= 0) {
+          used.add(n + 1);
+          const fake = `${prefix}.${n + 1}`;
+          this.v4.set(real, fake);
+          return fake;
+        }
+      }
+    }
+    ipv6(real, segment) {
+      const key = real.toLowerCase();
+      const known = this.v6.get(key);
+      if (known)
+        return known;
+      let net = this.v6Segments.get(segment);
+      if (net === void 0) {
+        net = this.v6Segments.size + 1;
+        this.v6Segments.set(segment, net);
+      }
+      const n = this.pick(65535, (x) => this.v6Used.has(x + 1));
+      this.v6Used.add(n + 1);
+      const fake = `2001:db8:${net.toString(16)}::${(n + 1).toString(16)}`;
+      this.v6.set(key, fake);
+      return fake;
+    }
+  };
+  var ANON_HOST = "router.example";
+
   // src/grid.ts
   var STORE_KEY = `luci-app-clients:${SCHEMA_VERSION}:state`;
   var GROUPS = ["none", "segment", "dnsProfile", "zone", "macType"];
@@ -570,6 +732,9 @@ ${fence}`;
       this.built = false;
       this.rows = [];
       this.state = loadState();
+      /** The rows as the router gave them; this.rows is what is shown (made-up values while anonymized). */
+      this.rawRows = [];
+      this.anon = null;
       this.menus = /* @__PURE__ */ new Map();
       /** Rows that pass search and filter menus (the column header boxes are applied by Tabulator). */
       this.predicate = (row) => this.passes(row);
@@ -577,6 +742,12 @@ ${fence}`;
       this.root.appendChild(this.buildToolbar());
       this.chips = el("div", { class: "cl-chips" });
       this.root.appendChild(this.chips);
+      this.anonNote = el(
+        "div",
+        { class: "cl-anon-note", role: "status", hidden: true },
+        "Anonymized view: hostnames, IP addresses and MAC addresses are made up (example values from textbooks and standards). Copy and export use them too."
+      );
+      this.root.appendChild(this.anonNote);
       this.counters = el("div", { class: "cl-counters", role: "status" });
       this.banner = el("div", { class: "cl-stale", hidden: true });
       const holder = el("div", { class: "cl-grid" });
@@ -641,12 +812,13 @@ ${fence}`;
      * notice: shown when some sources could not be read (the rest is still shown).
      */
     update(rows, notice = null) {
-      this.rows = rows;
+      this.rawRows = rows;
+      this.rows = this.anon ? this.anon.apply(rows) : rows;
       this.setStale(notice);
       this.refreshMenus();
       if (!this.built)
         return this.ready;
-      return this.table.replaceData(rows).then(() => this.refreshCounters());
+      return this.table.replaceData(this.rows).then(() => this.refreshCounters());
     }
     /** The router did not answer: keep the rows, say so. */
     setStale(message) {
@@ -750,9 +922,34 @@ ${fence}`;
       bar.appendChild(el("button", { class: "cbi-button", type: "button", click: () => this.clearFilters() }, "Clear filters"));
       this.copyStatus = el("span", { class: "cl-copied", role: "status" });
       bar.append(this.buildCopyMenu(), this.copyStatus);
-      bar.appendChild(el("button", { class: "cbi-button", type: "button", "data-export": "csv", click: () => this.table.download("csv", "clients.csv") }, "CSV"));
+      this.anonButton = el("button", {
+        class: "cbi-button cl-anon-btn",
+        type: "button",
+        "aria-pressed": "false",
+        title: "Replace hostnames, IP addresses and MAC addresses with example values",
+        click: () => this.toggleAnonymize()
+      }, "Anonymize");
+      bar.appendChild(this.anonButton);
+      bar.appendChild(el("button", { class: "cbi-button", type: "button", "data-export": "csv", click: () => this.table.download("csv", this.fileName("csv")) }, "CSV"));
       bar.appendChild(el("button", { class: "cbi-button", type: "button", "data-export": "json", click: () => this.exportJson() }, "JSON"));
       return bar;
+    }
+    /** Anonymize on: show made-up hostnames, IPs and MACs. Off: the real ones again (the made-up mapping is forgotten). */
+    toggleAnonymize() {
+      this.anon = this.anon ? null : new Anonymizer();
+      this.rows = this.anon ? this.anon.apply(this.rawRows) : this.rawRows;
+      this.anonButton.classList.toggle("cl-on", this.anon !== null);
+      this.anonButton.setAttribute("aria-pressed", this.anon ? "true" : "false");
+      this.anonNote.hidden = this.anon === null;
+      this.copyStatus.textContent = "";
+      this.refreshMenus();
+      if (this.built)
+        this.table.replaceData(this.rows).then(() => this.refreshCounters());
+      else
+        this.refreshCounters();
+    }
+    fileName(ext) {
+      return `clients${this.anon ? "-anonymized" : ""}.${ext}`;
     }
     /** "Copy as": what is shown right now (filters and sorting applied), as Markdown, JSON or text for a coding assistant. */
     buildCopyMenu() {
@@ -791,9 +988,9 @@ ${fence}`;
     async copyAs(kind) {
       const rows = this.built ? this.table.getData("active") : [];
       const specs = this.built ? this.table.getColumns().filter((c) => c.isVisible()).map((c) => COLUMNS.find((s) => s.key === c.getField())).filter((s) => !!s) : COLUMNS.filter((s) => s.visible);
-      const text = kind === "markdown" ? toMarkdown(rows, specs) : kind === "json" ? toJson(rows) : toAgentText(rows, { host: window.location.hostname, when: /* @__PURE__ */ new Date(), shown: rows.length, total: this.rows.length, filters: this.describeFilters() });
+      const text = kind === "markdown" ? toMarkdown(rows, specs) : kind === "json" ? toJson(rows) : toAgentText(rows, { host: this.anon ? ANON_HOST : window.location.hostname, when: /* @__PURE__ */ new Date(), shown: rows.length, total: this.rows.length, filters: this.describeFilters() });
       const ok = await copyText(text);
-      this.copyStatus.textContent = ok ? `Copied ${rows.length} ${rows.length === 1 ? "row" : "rows"} as ${COPY_LABELS[kind]}` : "Could not copy: the browser refused clipboard access";
+      this.copyStatus.textContent = ok ? `Copied ${rows.length} ${rows.length === 1 ? "row" : "rows"} as ${COPY_LABELS[kind]}${this.anon ? " (anonymized)" : ""}` : "Could not copy: the browser refused clipboard access";
       clearTimeout(this.copyTimer);
       this.copyTimer = setTimeout(() => {
         this.copyStatus.textContent = "";
@@ -804,7 +1001,7 @@ ${fence}`;
       const rows = this.table.getData("active");
       this.table.download(
         (_list, _options, setFileContents) => setFileContents(JSON.stringify(rows, null, 2), "application/json"),
-        "clients.json"
+        this.fileName("json")
       );
     }
     buildGroupSelect() {
